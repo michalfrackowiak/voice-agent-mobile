@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Voice Agent</string>
+    <string name="admin_title">Admin panel</string>
+
+    <!-- In-call screen -->
+    <string name="in_call_routed">Agent audio is routed through the call helper. This phone stays silent.</string>
+    <string name="in_call_decline">Decline</string>
+    <string name="in_call_answer">Answer</string>
+    <string name="in_call_hold">Hold</string>
+    <string name="in_call_resume">Resume</string>
+    <string name="in_call_keypad">Keypad</string>
+    <string name="in_call_end">End call</string>
+    <string name="in_call_unknown_number">Unknown number</string>
+    <string name="in_call_incoming">Incoming call</string>
+    <string name="in_call_calling">Calling&#8230;</string>
+    <string name="in_call_on_call">On call</string>
+    <string name="in_call_on_hold">On hold</string>
+    <string name="in_call_ended">Call ended</string>
+    <string name="in_call_timer">%1$d:%2$02d</string>
+    <string name="in_call_error">That didn\'t work</string>
+
+    <!-- Main screen dynamic labels -->
+    <string name="main_language">Language: %1$s</string>
+    <string name="main_tts">TTS: %1$s</string>
+    <string name="main_tts_fallback">TTS fallback: %1$s</string>
+    <string name="main_tts_on">on</string>
+    <string name="main_tts_off">off</string>
+    <string name="main_downloading_model">Downloading %1$s model&#8230;</string>
+    <string name="main_downloading_model_progress">Downloading %1$s model&#8230;%2$s</string>
+    <string name="main_download_percent"> %1$d%%</string>
+    <string name="main_model_installed">Install STT model (installed)</string>
+    <string name="main_model_failed">Install STT model (failed: %1$s)</string>
+    <string name="main_model_unknown_error">unknown</string>
+</resources>

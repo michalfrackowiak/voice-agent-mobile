@@ -1,0 +1,31 @@
+package com.voiceagent.mobile
+
+/** Labels for the setup console controls, derived from the current preferences on every refresh. */
+internal data class MainControlLabels(
+    val language: String,
+    val tts: String,
+    val ttsFallback: String,
+)
+
+internal fun formatMainControlLabels(
+    language: String,
+    ttsProvider: String,
+    ttsFallback: Boolean,
+    languageLabel: (String) -> String,
+    ttsLabel: (String) -> String,
+    fallbackLabel: (String) -> String,
+    onText: String = "on",
+    offText: String = "off",
+): MainControlLabels = MainControlLabels(
+    language = languageLabel(language),
+    tts = ttsLabel(ttsProvider),
+    ttsFallback = fallbackLabel(if (ttsFallback) onText else offText),
+)
+
+/**
+ * Value to show in a preference-backed text field after returning to the console. Adopt a value
+ * written by another screen (e.g. admin) only when the field still holds what we last synced or
+ * saved; an unsaved local edit must not be overwritten.
+ */
+internal fun syncedPreferenceField(field: String, lastSynced: String, stored: String): String =
+    if (field == lastSynced) stored else field

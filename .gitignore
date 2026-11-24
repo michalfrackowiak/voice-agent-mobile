@@ -25,6 +25,15 @@ Pods/
 .env.*
 !.env.example
 
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/.idea/
+*.iml
+.cxx/
+
 # OS / editor files
 .DS_Store
 Thumbs.db
