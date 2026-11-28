@@ -34,6 +34,12 @@ android/.idea/
 *.iml
 .cxx/
 
+# Signing key material (defense in depth: never commit keystores or certs)
+*.jks
+*.keystore
+*.p12
+android/keystores/
+
 # OS / editor files
 .DS_Store
 Thumbs.db

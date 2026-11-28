@@ -1,0 +1,14 @@
+# Example machine-local configuration. Copy to android/local.properties and fill in.
+# SAFE TO COMMIT: .gitignore ignores only the exact file android/local.properties,
+# so this example stays tracked. Never put real credentials in the example file.
+# All values below are PLACEHOLDERS — replace them locally; do not commit real secrets.
+
+# Android SDK location. On Windows use forward slashes or doubled backslashes.
+sdk.dir=C:\\Users\\YOUR_USER\\AppData\\Local\\Android\\Sdk
+
+# Optional release signing. Leave these unset/blank in a normal checkout so the
+# release variant stays unsigned. Point the keystore at a path OUTSIDE this repo.
+voiceagent.release.keystore=C:\\path\\outside\\repo\\voiceagent-release.jks
+voiceagent.release.storePassword=CHANGE_ME_STORE_PASSWORD
+voiceagent.release.keyAlias=CHANGE_ME_KEY_ALIAS
+voiceagent.release.keyPassword=CHANGE_ME_KEY_PASSWORD

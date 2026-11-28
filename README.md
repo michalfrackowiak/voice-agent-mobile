@@ -68,6 +68,19 @@ on a supported Android phone.
 Current verification baseline: `:app:lintDebug` reports 0 errors, `:app:testDebugUnitTest` passes
 382/382 tests across 34 suites, and `:app:assembleDebug` succeeds.
 
+### Release signing
+
+Release signing is optional and configured only through a machine-local `android/local.properties`
+(see [the example](android/local.properties.example)). Four keys are read from that gitignored file:
+`voiceagent.release.keystore` (path to your keystore),
+`voiceagent.release.storePassword`, `voiceagent.release.keyAlias` and
+`voiceagent.release.keyPassword`. Use forward slashes or doubled backslashes in Windows paths. When
+all four are present, `.\gradlew.bat :app:assembleRelease` (or `./gradlew` on macOS/Linux) produces
+a signed APK at `android/app/build/outputs/apk/release/app-release.apk`. A clean checkout has no
+`local.properties`, so the release variant remains unsigned until you configure it locally. No key
+material is committed to this repository. See [docs/release.md](docs/release.md) for the full
+release process.
+
 ## First-run setup
 
 1. Install the debug APK and open the app. Grant the requested call, audio and notification

@@ -1,8 +1,45 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     kotlin("android")
     id("com.google.devtools.ksp")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// Optional machine-local release signing. Values live only in android/local.properties (gitignored),
+// so a normal checkout still builds an unsigned release variant.
+val releaseSigningProperties = Properties().apply {
+    val localProperties = rootProject.file("local.properties")
+    if (localProperties.isFile) localProperties.inputStream().use { load(it) }
+}
+fun releaseSigningProperty(name: String): String? =
+    releaseSigningProperties.getProperty(name)?.trim()?.takeIf { it.isNotBlank() }
+
+val releaseKeystore = releaseSigningProperty("voiceagent.release.keystore")
+val releaseStorePassword = releaseSigningProperty("voiceagent.release.storePassword")
+val releaseKeyAlias = releaseSigningProperty("voiceagent.release.keyAlias")
+val releaseKeyPassword = releaseSigningProperty("voiceagent.release.keyPassword")
+val releaseSigningValues = listOf(
+    releaseKeystore,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword
+)
+val presentReleaseSigningProperties = releaseSigningValues.count { !it.isNullOrBlank() }
+val hasReleaseSigning = presentReleaseSigningProperties == releaseSigningValues.size
+
+if (hasReleaseSigning) {
+    val keystoreFile = rootProject.file(releaseKeystore!!)
+    if (!keystoreFile.isFile) {
+        throw GradleException("Release keystore not found: ${keystoreFile.absolutePath}")
+    }
+} else if (presentReleaseSigningProperties > 0) {
+    logger.warn(
+        "Release signing disabled: incomplete configuration " +
+            "($presentReleaseSigningProperties of ${releaseSigningValues.size} voiceagent.release.* properties set). " +
+            "Signing will be skipped and the release will be unsigned."
+    )
 }
 
 android {
@@ -14,12 +51,31 @@ android {
     }
     buildToolsVersion = "36.1.0"
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(releaseKeystore!!)
+                storePassword = releaseStorePassword!!
+                keyAlias = releaseKeyAlias!!
+                keyPassword = releaseKeyPassword!!
+            }
+        }
+    }
+
     defaultConfig {
         applicationId = "com.voiceagent.mobile"
         minSdk = 30
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+    }
+
+    buildTypes {
+        getByName("release") {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
     }
 
     buildFeatures {
