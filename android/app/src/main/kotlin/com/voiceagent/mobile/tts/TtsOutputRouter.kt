@@ -48,10 +48,18 @@ class TtsOutputRouter(
     @Volatile
     private var transferTargetGeneration: Int = -1
 
+    /**
+     * True once playback has been handed to a successor. The retired router must not clear the
+     * shared call buffer again after that point, or it can flush audio already streamed by [transferTarget].
+     */
+    @Volatile
+    private var handoffStarted = false
+
     private val cache = LinkedHashMap<CacheKey, AudioData>()
     private val initialized = HashSet<EngineLanguage>()
     private val bargeIn = BargeInDetector()
     private val generation = AtomicInteger(0)
+    private val lastBoundaryNanos = AtomicLong(Long.MIN_VALUE)
     private val cancelled = AtomicBoolean(false)
     private val speaking = AtomicBoolean(false)
     @Volatile
@@ -97,15 +105,34 @@ class TtsOutputRouter(
         synchronized(pending) {
             transferTarget = next
             transferTargetGeneration = next.generation.get()
+            // Flush this router's audio before the successor can stream; after this point every
+            // clear from this router is suppressed so it cannot flush the successor's PCM.
+            handoffStarted = true
+            cancelled.set(true)
+            clearPlayback()
+            currentEngine?.stop()
         }
     }
 
     override fun onEvent(event: VoiceAgentEvent) {
+        // A reply created before the most recent call boundary (hangup, new call, barge-in) is stale:
+        // the bus may have snapshotted this listener before the boundary and dispatched it after.
+        if (event is VoiceAgentEvent.ResponseGenerated && event.emittedAtNanos < lastBoundaryNanos.get()) return
         // A late dispatch from an emit snapshot taken before reconfiguration must not be handled
         // here: this router is already shut down, while the successor still owns the call state.
-        val target = transferTarget
+        // Read both under [pending], the same lock [beginHandoff] publishes them with, so a late
+        // dispatch cannot see a new target paired with the initial generation.
+        val (target, targetGeneration) = synchronized(pending) {
+            transferTarget to transferTargetGeneration
+        }
         if (target != null && target !== this) {
-            target.onEvent(event)
+            // Late replies must be bound to the generation captured at handoff: if the successor's
+            // lifecycle changed since then (hangup, new call, barge-in), speak() drops them.
+            if (event is VoiceAgentEvent.ResponseGenerated) {
+                target.speak(event.text, event.language, targetGeneration)
+            } else {
+                target.onEvent(event)
+            }
             return
         }
         when (event) {
@@ -123,7 +150,7 @@ class TtsOutputRouter(
      * [language] (from the generated reply) wins over the configured provider, which may still be
      * the other language during a cross-language exchange.
      */
-    fun speak(text: String, language: String? = null) {
+    fun speak(text: String, language: String? = null, requiredGeneration: Int? = null) {
         val message = text.trim()
         if (message.isBlank() || message.startsWith("[")) return
         // Resolve once at enqueue time so the worker, the handoff and the late-dispatch forward all
@@ -135,14 +162,20 @@ class TtsOutputRouter(
         val forwardTo = synchronized(pending) {
             val target = transferTarget
             if (target == null) {
-                val token = generation.get()
+                val token = requiredGeneration ?: generation.get()
                 val seq = promptSeq.incrementAndGet()
                 pending += PendingPrompt(seq, message, token, resolvedLanguage)
                 worker.execute { render(message, resolvedLanguage, token, seq) }
+                null
+            } else if (target.generation.get() == transferTargetGeneration) {
+                // A call lifecycle change since handoff invalidates prompts from the retired
+                // call; forwarding them would leak stale audio into the successor.
+                target
+            } else {
+                null
             }
-            target
         }
-        forwardTo?.speak(message, resolvedLanguage)
+        forwardTo?.speak(message, resolvedLanguage, transferTargetGeneration)
     }
 
     /** Test/debug helper: waits until all queued synthesis and playback work has finished. */
@@ -162,6 +195,7 @@ class TtsOutputRouter(
      * synthesis. Without this, [shutdown] bumps generation and silently drops queued prompts.
      */
     fun transferPendingTo(next: TtsOutputRouter) {
+        if (!handoffStarted) beginHandoff(next)
         val (replay, targetGeneration) = synchronized(pending) {
             if (transferTarget !== next) {
                 transferTarget = next
@@ -175,7 +209,7 @@ class TtsOutputRouter(
         // A CallEnded/CallStarted delivered during the handoff invalidates prompts from the old
         // call; speaking them into the successor would leak audio after hangup or into a new call.
         if (next.generation.get() == targetGeneration) {
-            replay.forEach { (text, language) -> next.speak(text, language) }
+            replay.forEach { (text, language) -> next.speak(text, language, targetGeneration) }
         }
     }
 
@@ -228,11 +262,21 @@ class TtsOutputRouter(
         }
     }
 
+    /** Only the router that still owns the call may flush the shared PCM buffer. */
+    private fun clearOwnedPlayback() {
+        // Publish and test handoffStarted under the same lock as [beginHandoff], and perform the
+        // shared clear while holding it so a handoff cannot start successor playback in between.
+        synchronized(pending) {
+            if (!handoffStarted) clearPlayback()
+        }
+    }
+
     /** Stops playback, releases engines and clears per-call state. */
     fun stopCurrent() {
         generation.incrementAndGet()
+        if (!handoffStarted) lastBoundaryNanos.set(System.nanoTime())
         cancelled.set(true)
-        clearPlayback()
+        clearOwnedPlayback()
         currentEngine?.stop()
         status = "stopped"
         worker.execute {
@@ -253,6 +297,7 @@ class TtsOutputRouter(
 
     private fun resetForCall(recovered: Boolean = false) {
         generation.incrementAndGet()
+        lastBoundaryNanos.set(System.nanoTime())
         worker.execute {
             cancelled.set(false)
             speaking.set(false)
@@ -274,14 +319,39 @@ class TtsOutputRouter(
         }
     }
 
-    private fun render(text: String, language: String, token: Int, seq: Long) {
-        // The render has started, so it is no longer a pending handoff candidate.
+    private fun dropPending(seq: Long) {
         synchronized(pending) { pending.removeAll { it.seq == seq } }
-        // A response queued before hangup must not reset cancellation or speak into the next call.
-        if (token != generation.get()) return
+    }
+
+    /** Claims a prompt for playback only if no handoff or cancellation happened during synthesis. */
+    private fun claimForPlayback(seq: Long, token: Int): Boolean = synchronized(pending) {
+        if (token != generation.get() || handoffStarted || cancelled.get()) {
+            false
+        } else {
+            pending.removeAll { it.seq == seq }
+            true
+        }
+    }
+
+    private fun render(text: String, language: String, token: Int, seq: Long) {
+        // Keep the prompt replayable until playback is claimed: a handoff during synthesis must
+        // replay it on the successor instead of dropping it here.
+        if (token != generation.get()) {
+            dropPending(seq)
+            return
+        }
+        synchronized(pending) {
+            if (token != generation.get()) {
+                pending.removeAll { it.seq == seq }
+                return
+            }
+            if (handoffStarted) return
+            cancelled.set(false)
+        }
         var claimed = false
         try {
-            cancelled.set(false)
+            val handoffBeforePlayback = synchronized(pending) { handoffStarted }
+            if (token != generation.get() || handoffBeforePlayback) return
             speakingToken = token
             bargeIn.arm()
             speaking.set(true)
@@ -292,7 +362,21 @@ class TtsOutputRouter(
                 val key = CacheKey(engine.id, language, text)
                 val cached = cache[key]
                 if (cached != null) {
-                    play(engine, cached, fromCache = true, token = token)
+                    if (!claimForPlayback(seq, token)) return
+                    val completed = play(engine, cached, fromCache = true, token = token)
+                    val handoffAfterPlayback = synchronized(pending) { handoffStarted }
+                    if (!completed && handoffAfterPlayback) {
+                        val target = transferTarget
+                        if (target != null && target.generation.get() == transferTargetGeneration) {
+                            target.speak(text, language, transferTargetGeneration)
+                        } else {
+                            synchronized(pending) {
+                                if (pending.none { it.seq == seq }) {
+                                    pending += PendingPrompt(seq, text, token, language)
+                                }
+                            }
+                        }
+                    }
                     return
                 }
 
@@ -320,13 +404,33 @@ class TtsOutputRouter(
                 if (cache.size >= MAX_CACHE) cache.remove(cache.keys.first())
                 cache[key] = audio
                 cachedEntries = cache.size
-                play(engine, audio, fromCache = false, token = token)
+                if (!claimForPlayback(seq, token)) return
+                val completed = play(engine, audio, fromCache = false, token = token)
+                val handoffAfterSynthesisPlayback = synchronized(pending) { handoffStarted }
+                if (!completed && handoffAfterSynthesisPlayback) {
+                    val target = transferTarget
+                    if (target != null && target.generation.get() == transferTargetGeneration) {
+                        target.speak(text, language, transferTargetGeneration)
+                    } else {
+                        synchronized(pending) {
+                            if (pending.none { it.seq == seq }) {
+                                pending += PendingPrompt(seq, text, token, language)
+                            }
+                        }
+                    }
+                }
                 return
             }
             if (token == generation.get() && !cancelled.get()) {
                 status = "speech unavailable${lastError?.let { ": $it" } ?: ""}"
             }
         } finally {
+            // A live handoff leaves replay to the successor, so keep the entry pending for it. A
+            // stale generation means the handoff snapshot was already taken (or the prompt was
+            // invalidated), so the entry must be dropped instead of lingering in the queue.
+            synchronized(pending) {
+                if (!handoffStarted || token != generation.get()) pending.removeAll { it.seq == seq }
+            }
             // A newer call owns the shared state now; its reset/release task will clear it.
             if (token == generation.get()) {
                 speaking.set(false)
@@ -342,7 +446,7 @@ class TtsOutputRouter(
         }
     }
 
-    private fun play(engine: TtsEngine, audio: AudioData, fromCache: Boolean, token: Int) {
+    private fun play(engine: TtsEngine, audio: AudioData, fromCache: Boolean, token: Int): Boolean {
         bargeIn.arm()
         activeEngineId = engine.id
         status = "speaking (${engine.id}${if (fromCache) ", cached" else ""})"
@@ -355,17 +459,19 @@ class TtsOutputRouter(
             },
             cancelled = { stale() || cancelled.get() },
         )
-        if (stale() || cancelled.get() || !completed) {
-            clearPlayback()
-            status = "interrupted by caller"
-        } else {
+        val successful = completed && !stale() && !cancelled.get()
+        if (successful) {
             // Clear speaking before returning so a late caller-audio frame cannot treat a fully
             // played response as a barge-in and bump generation, dropping the next queued prompt.
             if (token == generation.get()) {
                 speaking.set(false)
             }
             status = "spoken (${engine.id}${if (fromCache) ", cached" else ""})"
+        } else {
+            clearOwnedPlayback()
+            status = "interrupted by caller"
         }
+        return successful
     }
 
     private fun onCallerAudio(pcm: ByteArray) {
@@ -377,7 +483,8 @@ class TtsOutputRouter(
             // a late frame after natural completion cannot drop the next queued prompt.
             if (speaking.get() && speakingToken == token && generation.compareAndSet(token, token + 1)) {
                 cancelled.set(true)
-                clearPlayback()
+                lastBoundaryNanos.set(System.nanoTime())
+                clearOwnedPlayback()
                 currentEngine?.stop()
                 status = "interrupted by caller"
             }

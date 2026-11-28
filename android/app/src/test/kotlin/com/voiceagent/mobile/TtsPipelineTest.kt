@@ -497,6 +497,199 @@ class TtsPipelineTest {
     }
 
     @Test
+    fun `handoff clears retired playback before the successor streams audio`() {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val old = TtsOutputRouter(
+            engines = listOf(recordingEngine("recorded", mutableListOf())),
+            languageProvider = { "en" },
+            sendPcm = { events += "pcm" },
+            clearPlayback = { events += "retired-clear" },
+            playback = noWaitPlayback(),
+        )
+        val next = TtsOutputRouter(
+            engines = listOf(recordingEngine("recorded", mutableListOf())),
+            languageProvider = { "en" },
+            sendPcm = { events += "pcm" },
+            clearPlayback = { events += "successor-clear" },
+            playback = noWaitPlayback(),
+        )
+
+        try {
+            old.beginHandoff(next)
+            next.speak("successor prompt")
+            next.awaitIdle()
+            old.transferPendingTo(next)
+
+            assertEquals("retired-clear", events.firstOrNull())
+            assertEquals(1, events.count { it == "retired-clear" })
+        } finally {
+            runCatching { old.shutdown() }
+            next.shutdown()
+        }
+    }
+
+    @Test
+    fun `reconfigure replays a prompt whose synthesis was in flight`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val newSpoken = Collections.synchronizedList(mutableListOf<String>())
+        val slowRecordingEngine = object : TtsEngine {
+            override val id: String = "recorded"
+            override fun initialize(language: String): Boolean = true
+            override fun synthesize(text: String, language: String): TtsResult {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                return TtsResult(AudioData(ByteArray(AudioConstants.FRAME_BYTES), 16_000, 1))
+            }
+            override fun stop() = Unit
+            override fun release() = Unit
+        }
+        val old = TtsOutputRouter(
+            engines = listOf(slowRecordingEngine),
+            languageProvider = { "en" },
+            sendPcm = { },
+            clearPlayback = { },
+            playback = noWaitPlayback(),
+        )
+        val next = TtsOutputRouter(
+            engines = listOf(languageRecordingEngine(newSpoken)),
+            languageProvider = { "en" },
+            sendPcm = { },
+            clearPlayback = { },
+            playback = noWaitPlayback(),
+        )
+
+        try {
+            old.speak("in-flight greeting", "en")
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+
+            old.transferPendingTo(next)
+            release.countDown()
+            next.awaitIdle()
+
+            assertEquals(listOf("en:in-flight greeting"), newSpoken)
+        } finally {
+            release.countDown()
+            runCatching { old.shutdown() }
+            next.shutdown()
+        }
+    }
+
+    @Test
+    fun `reconfigure replays a prompt interrupted during playback`() {
+        val newSpoken = Collections.synchronizedList(mutableListOf<String>())
+        val oldRef = arrayOfNulls<TtsOutputRouter>(1)
+        var beganHandoff = false
+
+        val next = TtsOutputRouter(
+            engines = listOf(languageRecordingEngine(newSpoken)),
+            languageProvider = { "en" },
+            sendPcm = { },
+            clearPlayback = { },
+            playback = noWaitPlayback(),
+        )
+        val old = TtsOutputRouter(
+            engines = listOf(object : TtsEngine {
+                override val id: String = "recorded"
+                override fun initialize(language: String): Boolean = true
+                override fun synthesize(text: String, language: String): TtsResult =
+                    TtsResult(AudioData(ByteArray(AudioConstants.FRAME_BYTES * 3), 16_000, 1))
+                override fun stop() = Unit
+                override fun release() = Unit
+            }),
+            languageProvider = { "en" },
+            sendPcm = { },
+            clearPlayback = { },
+            playback = PcmPlayback(
+                frameBytes = AudioConstants.FRAME_BYTES,
+                frameMs = 1,
+                sleeper = {
+                    if (!beganHandoff) {
+                        beganHandoff = true
+                        oldRef[0]!!.beginHandoff(next)
+                    }
+                },
+            ),
+        )
+        oldRef[0] = old
+
+        try {
+            old.speak("in-flight prompt", "en")
+            old.awaitIdle()
+            old.transferPendingTo(next)
+            next.awaitIdle()
+
+            assertEquals(listOf("en:in-flight prompt"), newSpoken)
+        } finally {
+            runCatching { old.shutdown() }
+            next.shutdown()
+        }
+    }
+
+    @Test
+    fun `handoff during playback interruption race does not drop prompt`() {
+        val nextSpoken = Collections.synchronizedList(mutableListOf<String>())
+        val nextSpoke = CountDownLatch(1)
+        val firstFrameSent = CountDownLatch(1)
+        val allowSendReturn = CountDownLatch(1)
+        var firstFrame = true
+
+        val old = TtsOutputRouter(
+            engines = listOf(object : TtsEngine {
+                override val id: String = "recorded"
+                override fun initialize(language: String): Boolean = true
+                override fun synthesize(text: String, language: String): TtsResult =
+                    TtsResult(AudioData(ByteArray(AudioConstants.FRAME_BYTES * 3), 16_000, 1))
+                override fun stop() = Unit
+                override fun release() = Unit
+            }),
+            languageProvider = { "en" },
+            sendPcm = {
+                if (firstFrame) {
+                    firstFrame = false
+                    firstFrameSent.countDown()
+                    assertTrue(allowSendReturn.await(5, TimeUnit.SECONDS))
+                }
+            },
+            clearPlayback = { },
+            playback = noWaitPlayback(),
+        )
+        val next = TtsOutputRouter(
+            engines = listOf(object : TtsEngine {
+                override val id: String = "recorded"
+                override fun initialize(language: String): Boolean = true
+                override fun synthesize(text: String, language: String): TtsResult {
+                    nextSpoken += "$language:$text"
+                    nextSpoke.countDown()
+                    return TtsResult(AudioData(ByteArray(AudioConstants.FRAME_BYTES), 16_000, 1))
+                }
+                override fun stop() = Unit
+                override fun release() = Unit
+            }),
+            languageProvider = { "en" },
+            sendPcm = { },
+            clearPlayback = { },
+            playback = noWaitPlayback(),
+        )
+
+        try {
+            old.speak("in-flight prompt", "en")
+            assertTrue(firstFrameSent.await(5, TimeUnit.SECONDS))
+
+            old.transferPendingTo(next)
+            allowSendReturn.countDown()
+            assertTrue(nextSpoke.await(5, TimeUnit.SECONDS))
+            next.awaitIdle()
+
+            assertEquals(listOf("en:in-flight prompt"), nextSpoken)
+        } finally {
+            allowSendReturn.countDown()
+            runCatching { old.shutdown() }
+            next.shutdown()
+        }
+    }
+
+    @Test
     fun `reconfigure replays prompts queued on the old router`() {
         val started = CountDownLatch(1)
         val blocker = CountDownLatch(1)
@@ -640,6 +833,105 @@ class TtsPipelineTest {
     }
 
     @Test
+    fun `late response after handoff does not survive successor lifecycle change`() {
+        val oldSpoken = Collections.synchronizedList(mutableListOf<String>())
+        val newSpoken = Collections.synchronizedList(mutableListOf<String>())
+        val old = TtsOutputRouter(
+            engines = listOf(languageRecordingEngine(oldSpoken)),
+            languageProvider = { "en" },
+            sendPcm = { },
+            clearPlayback = { },
+            playback = noWaitPlayback(),
+        )
+        val next = TtsOutputRouter(
+            engines = listOf(languageRecordingEngine(newSpoken)),
+            languageProvider = { "en" },
+            sendPcm = { },
+            clearPlayback = { },
+            playback = noWaitPlayback(),
+        )
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val blocker = VoiceAgentEventBus.Listener {
+            entered.countDown()
+            release.await(5, TimeUnit.SECONDS)
+        }
+        val emitter = Thread {
+            VoiceAgentEventBus.emit(VoiceAgentEvent.ResponseGenerated("stale prompt", "en"))
+        }
+
+        VoiceAgentEventBus.subscribe(blocker)
+        old.attach()
+        try {
+            emitter.start()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            old.transferPendingTo(next)
+            next.onEvent(VoiceAgentEvent.CallEnded)
+            next.awaitIdle()
+            release.countDown()
+            emitter.join(5_000)
+            next.awaitIdle()
+
+            assertTrue("stale response must not survive hangup: $newSpoken", newSpoken.isEmpty())
+            assertEquals(emptyList<String>(), oldSpoken)
+        } finally {
+            release.countDown()
+            emitter.join(5_000)
+            VoiceAgentEventBus.unsubscribe(blocker)
+            old.detach()
+            runCatching { old.shutdown() }
+            next.shutdown()
+        }
+    }
+
+    @Test
+    fun `late response snapshotted before hangup is not spoken into the new call`() {
+        val spoken = Collections.synchronizedList(mutableListOf<String>())
+        val router = TtsOutputRouter(
+            engines = listOf(recordingEngine("recorded", spoken)),
+            languageProvider = { "en" },
+            sendPcm = { },
+            clearPlayback = { },
+            playback = noWaitPlayback(),
+        )
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        // Subscribed first so the emit snapshot holds the blocker ahead of the router.
+        val blocker = VoiceAgentEventBus.Listener {
+            entered.countDown()
+            release.await(5, TimeUnit.SECONDS)
+        }
+        val emitter = Thread {
+            VoiceAgentEventBus.emit(VoiceAgentEvent.ResponseGenerated("stale prompt", "en"))
+        }
+
+        VoiceAgentEventBus.subscribe(blocker)
+        router.attach()
+        try {
+            emitter.start()
+            assertTrue(entered.await(5, TimeUnit.SECONDS)) // snapshot is fixed with router included
+
+            // Lifecycle advances on the main thread while emit() is parked in the blocker, so the
+            // stale ResponseGenerated is dispatched only after the router owns a new generation.
+            router.onEvent(VoiceAgentEvent.CallEnded)
+            router.onEvent(VoiceAgentEvent.CallStarted)
+            router.awaitIdle()
+
+            release.countDown()
+            emitter.join(5_000)
+            router.awaitIdle()
+
+            assertEquals("stale response must not survive hangup: $spoken", emptyList<String>(), spoken)
+        } finally {
+            release.countDown()
+            emitter.join(5_000)
+            VoiceAgentEventBus.unsubscribe(blocker)
+            router.detach()
+            router.shutdown()
+        }
+    }
+
+    @Test
     fun `late call ended dispatch after handoff cancels replayed prompt`() {
         val newSpoken = Collections.synchronizedList(mutableListOf<String>())
         val oldStarted = CountDownLatch(1)
@@ -749,6 +1041,82 @@ class TtsPipelineTest {
             next.shutdown()
             oldWorker.shutdownNow()
         }
+    }
+
+    @Test
+    fun `retired router does not forward direct speech after successor generation changes`() {
+        val oldSpoken = Collections.synchronizedList(mutableListOf<String>())
+        val newSpoken = Collections.synchronizedList(mutableListOf<String>())
+        val old = TtsOutputRouter(
+            engines = listOf(recordingEngine("recorded", oldSpoken)),
+            languageProvider = { "en" },
+            sendPcm = { },
+            clearPlayback = { },
+            playback = noWaitPlayback(),
+        )
+        val next = TtsOutputRouter(
+            engines = listOf(recordingEngine("recorded", newSpoken)),
+            languageProvider = { "en" },
+            sendPcm = { },
+            clearPlayback = { },
+            playback = noWaitPlayback(),
+        )
+
+        try {
+            old.transferPendingTo(next)
+            next.onEvent(VoiceAgentEvent.CallEnded)
+            next.awaitIdle()
+
+            old.speak("stale direct prompt")
+            next.awaitIdle()
+
+            assertTrue("stale prompt must not be forwarded: $newSpoken", newSpoken.isEmpty())
+            assertTrue(oldSpoken.isEmpty())
+        } finally {
+            runCatching { old.shutdown() }
+            next.shutdown()
+        }
+    }
+
+    @Test
+    fun `stop before queued render starts removes pending prompt`() {
+        val spoken = Collections.synchronizedList(mutableListOf<String>())
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val worker = Executors.newSingleThreadExecutor { Thread(it, "stale-tts-test") }
+        val router = TtsOutputRouter(
+            engines = listOf(recordingEngine("recorded", spoken)),
+            languageProvider = { "en" },
+            sendPcm = { },
+            clearPlayback = { },
+            playback = noWaitPlayback(),
+            worker = worker,
+        )
+
+        try {
+            worker.execute { started.countDown(); release.await(5, TimeUnit.SECONDS) }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+
+            router.speak("stale prompt")
+            assertEquals(listOf("stale prompt"), router.pendingTexts())
+
+            router.stopCurrent()
+            release.countDown()
+            router.awaitIdle()
+
+            assertEquals(0, pendingList(router).size)
+        } finally {
+            release.countDown()
+            runCatching { router.shutdown() }
+            worker.shutdownNow()
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun pendingList(router: TtsOutputRouter): MutableList<Any> {
+        val field = TtsOutputRouter::class.java.getDeclaredField("pending")
+        field.isAccessible = true
+        return field.get(router) as MutableList<Any>
     }
 
     private fun languageRecordingEngine(log: MutableList<String>) = object : TtsEngine {

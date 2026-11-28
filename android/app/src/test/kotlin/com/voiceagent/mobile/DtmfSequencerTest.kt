@@ -88,6 +88,40 @@ class DtmfSequencerTest {
     }
 
     @Test
+    fun `new sequence on another call stops the previous call's tone`() {
+        val scheduler = FakeScheduler()
+        val sequencer = DtmfSequencer(schedule = scheduler.schedule)
+        val firstCall = FakeTarget()
+        val secondCall = FakeTarget()
+
+        sequencer.start("1", firstCall.asTarget())
+        scheduler.advanceTo(50) // '1' is still sounding on call A
+        sequencer.start("2", secondCall.asTarget()) // call waiting: new tap targets B
+
+        assertEquals(listOf('1'), firstCall.stopped)
+        assertEquals(listOf('2'), secondCall.played)
+
+        scheduler.advanceTo(1_000) // the stale stop from A must not be the only stop
+        assertEquals(listOf('1'), firstCall.stopped)
+        assertEquals(listOf('2'), secondCall.stopped)
+    }
+
+    @Test
+    fun `cancel does not leave a stale target for the next sequence`() {
+        val scheduler = FakeScheduler()
+        val sequencer = DtmfSequencer(schedule = scheduler.schedule)
+        val oldCall = FakeTarget()
+        val nextCall = FakeTarget()
+
+        sequencer.start("1", oldCall.asTarget())
+        sequencer.cancel() // hangup/reject tears down the old call's tone
+        sequencer.start("2", nextCall.asTarget())
+
+        assertEquals(emptyList<Char>(), oldCall.stopped)
+        assertEquals(listOf('2'), nextCall.played)
+    }
+
+    @Test
     fun `cancel on hangup aborts all pending callbacks`() {
         val scheduler = FakeScheduler()
         val sequencer = DtmfSequencer(schedule = scheduler.schedule)

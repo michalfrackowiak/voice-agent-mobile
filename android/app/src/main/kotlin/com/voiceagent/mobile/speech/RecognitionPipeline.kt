@@ -184,9 +184,14 @@ object RecognitionPipeline : VoiceAgentEventBus.Listener {
         vad.reset()
         lastPartial = null
         val current = engine
+        val disabled = current === DisabledSttEngine
         worker.execute {
             current.reset()
-            status = if (warmedLanguage == null) "idle" else "idle (model warm)"
+            status = when {
+                disabled -> "STT disabled by admin"
+                warmedLanguage == null -> "idle"
+                else -> "idle (model warm)"
+            }
         }
     }
 

@@ -3,6 +3,7 @@ package com.voiceagent.mobile
 import com.voiceagent.mobile.conversation.BookingSession
 import com.voiceagent.mobile.conversation.BookingState
 import com.voiceagent.mobile.conversation.BookingStateMachine
+import com.voiceagent.mobile.conversation.ConversationPrompts
 import com.voiceagent.mobile.parser.BookingTextParser
 import com.voiceagent.mobile.parser.SlotValidator
 import org.junit.Assert.assertEquals
@@ -63,6 +64,34 @@ class BookingStateMachineTest {
         assertEquals(BookingState.COMPLETED, session.state)
         assertTrue(session.confirmed)
         assertTrue(confirmed.ended)
+    }
+
+    @Test
+    fun `affirmative confirmation filler is not treated as a name correction`() {
+        val session = BookingSession.empty("en", "call_yes", "600100200").copy(
+            state = BookingState.CONFIRMATION,
+            checkIn = today.plusDays(7),
+            checkOut = today.plusDays(9),
+            nights = 2,
+            adults = 2,
+            children = 0,
+            rooms = 1,
+            guestName = "john smith",
+            phoneNumber = "600100200",
+            extractionConfidence = 0.9f,
+        )
+
+        val english = machine.handle(session, "Yes, this is correct.", "en", 0.95f)
+        assertEquals(BookingState.COMPLETED, english.session.state)
+        assertTrue(english.session.confirmed)
+        assertTrue(english.ended)
+        assertEquals("john smith", english.session.guestName)
+
+        val polish = machine.handle(session.copy(language = "pl"), "Tak, jestem pewien.", "pl", 0.95f)
+        assertEquals(BookingState.COMPLETED, polish.session.state)
+        assertTrue(polish.session.confirmed)
+        assertTrue(polish.ended)
+        assertEquals("john smith", polish.session.guestName)
     }
 
     @Test
@@ -187,6 +216,27 @@ class BookingStateMachineTest {
         assertFalse(reply.session.confirmed)
         assertFalse(reply.ended)
         assertTrue(reply.response.contains("which detail"))
+    }
+
+    @Test
+    fun `not sure refusal does not become a name correction`() {
+        val session = BookingSession.empty("en", "call_refusal", "600100200").copy(
+            state = BookingState.CONFIRMATION,
+            checkIn = today.plusDays(7),
+            checkOut = today.plusDays(9),
+            nights = 2,
+            adults = 2,
+            children = 0,
+            rooms = 1,
+            guestName = "john smith",
+            phoneNumber = "600100200",
+        )
+
+        val reply = machine.handle(session, "No, I am not sure.", "en", 0.95f)
+        assertEquals(BookingState.DATES, reply.session.state)
+        assertFalse(reply.session.confirmed)
+        assertFalse(reply.ended)
+        assertEquals("john smith", reply.session.guestName)
     }
 
     @Test
@@ -366,12 +416,72 @@ class BookingStateMachineTest {
     }
 
     @Test
+    fun `guest details retry asks only for the missing field`() {
+        val base = BookingSession.empty("en", "call_prompt").copy(
+            state = BookingState.GUEST_DETAILS,
+            checkIn = today.plusDays(7),
+            checkOut = today.plusDays(9),
+            nights = 2,
+            adults = 2,
+            children = 0,
+            rooms = 1,
+            roomType = "double",
+            guestName = "john smith",
+            phoneNumber = null,
+        )
+
+        val phoneOnly = machine.handle(base, "hmm", "en", 0.9f)
+        assertEquals(listOf(ConversationPrompts.askPhone("en")), phoneOnly.prompts)
+
+        val nameOnly = machine.handle(
+            base.copy(guestName = null, phoneNumber = "600100200"),
+            "hmm",
+            "en",
+            0.9f,
+        )
+        assertEquals(listOf(ConversationPrompts.askGuestName("en")), nameOnly.prompts)
+    }
+
+    @Test
+    fun `blank transcript in guest details asks only for the missing field`() {
+        val session = BookingSession.empty("en", "call_blank_prompt").copy(
+            state = BookingState.GUEST_DETAILS,
+            guestName = "john smith",
+            phoneNumber = null,
+        )
+
+        val reply = machine.handle(session, "   ", "en", 0.9f)
+
+        assertEquals(listOf(ConversationPrompts.askPhone("en")), reply.prompts)
+    }
+
+    @Test
+    fun `invalid caller id phone is re-asked after invalid phone retry`() {
+        var session = BookingSession.empty("en", "call_bad_phone", "12345")
+
+        val details = machine.handle(
+            session,
+            "from July 12 to July 15, two adults, name is John Smith",
+            "en",
+            0.9f,
+        )
+        session = details.session
+        assertEquals(BookingState.GUEST_DETAILS, session.state)
+        assertEquals("INVALID_PHONE", session.lastError)
+        assertEquals("john smith", session.guestName)
+
+        val retry = machine.handle(session, "hmm", "en", 0.9f)
+
+        assertEquals(listOf(ConversationPrompts.askPhone("en")), retry.prompts)
+    }
+
+    @Test
     fun `composite replies list individually catalogued prompts`() {
         val begin = machine.begin(BookingSession.empty("en", "call_1", "600100200"))
         assertEquals(2, begin.prompts.size)
         assertEquals(begin.prompts.joinToString(" "), begin.response)
 
-        val guestDetails = BookingSession.empty("en", "call_1", "600100200")
+        val guestDetails = BookingSession.empty("en", "call_1")
             .copy(state = BookingState.GUEST_DETAILS)
         val reply = machine.handle(guestDetails, "hmm", "en", 0.9f)
         assertEquals(2, reply.prompts.size)

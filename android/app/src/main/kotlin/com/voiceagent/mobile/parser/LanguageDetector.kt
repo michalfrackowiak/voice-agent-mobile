@@ -33,13 +33,20 @@ object LanguageDetector {
 
     private val POLISH_MARKERS = listOf(
         "chcialbym", "chcialabym", "chce", "rezerwowac", "rezerwacje", "pokoj", "pokoju",
-        "prosze", "dla", "od", "do", "doroslych", "osob", "dziecka", "dzieci", "noc",
+        // "do" is omitted deliberately: it is also a common English auxiliary, so "yes I do"
+        // scored as Polish when the language tag was missing. Polish date phrases keep their
+        // signal from "od", "lipca", "jutra", etc.
+        "prosze", "dla", "od", "doroslych", "osob", "dziecka", "dzieci", "noc",
         "noce", "lipca", "jutra", "jutro", "dzisiaj", "dwoch", "dwoje", "trzy", "pietnastego",
+        // Bare answers at the confirmation step carry no other markers. Without these, "tak" or
+        // "nie" under an English tag (or "yes" or "nope" under a Polish tag) fell back to the
+        // wrong language.
+        "tak", "nie", "potwierdzam",
     )
 
     private val ENGLISH_MARKERS = listOf(
         "would", "like", "book", "booking", "reservation", "room", "rooms", "from", "until",
         "adults", "adult", "child", "children", "nights", "night", "july", "double", "twin",
-        "tomorrow", "today", "name", "phone", "parking", "breakfast",
+        "tomorrow", "today", "name", "phone", "parking", "breakfast", "yes", "nope", "confirm",
     )
 }

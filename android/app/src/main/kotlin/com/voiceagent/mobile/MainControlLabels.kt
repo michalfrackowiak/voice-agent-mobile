@@ -23,6 +23,23 @@ internal fun formatMainControlLabels(
 )
 
 /**
+ * Keep in-flight download progress on the model button, but otherwise derive its label from the
+ * active language's install state. A one-shot result label left behind after a language switch or
+ * a model deletion would falsely claim that the current language is ready.
+ */
+internal fun refreshedModelLabel(
+    downloading: Boolean,
+    currentLabel: String,
+    installed: Boolean,
+    installedText: String,
+    missingText: String,
+): String = when {
+    downloading -> currentLabel
+    installed -> installedText
+    else -> missingText
+}
+
+/**
  * Value to show in a preference-backed text field after returning to the console. Adopt a value
  * written by another screen (e.g. admin) only when the field still holds what we last synced or
  * saved; an unsaved local edit must not be overwritten.

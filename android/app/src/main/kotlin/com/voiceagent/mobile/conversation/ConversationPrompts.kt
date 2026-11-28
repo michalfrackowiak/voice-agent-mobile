@@ -136,7 +136,7 @@ object ConversationPrompts {
             ValidationCode.INVALID_DATE_ORDER -> "Data wyjazdu musi być późniejsza niż data przyjazdu. Proszę powtórzyć daty."
             ValidationCode.INVALID_NIGHTS -> "Minimalny pobyt to jedna noc. Proszę podać dłuższy pobyt."
             ValidationCode.NIGHTS_MISMATCH ->
-                "Liczba nocy nie zgadza się z datami. Z podanych dat wynika ${issue.detail ?: "?"} nocy. Proszę poprawić."
+                "Liczba nocy nie zgadza się z datami. Z podanych dat wynika ${formattedNights(issue.detail, language)}. Proszę poprawić."
             ValidationCode.TOO_FAR_IN_FUTURE -> "Ta data jest bardzo odległa. Proszę potwierdzić ją ze recepcją."
             ValidationCode.MISSING_ADULTS, ValidationCode.INVALID_ADULT_COUNT -> "Ile osób dorosłych będzie przebywać w pokoju?"
             ValidationCode.MISSING_CHILDREN, ValidationCode.INVALID_CHILD_COUNT ->
@@ -163,7 +163,7 @@ object ConversationPrompts {
             ValidationCode.INVALID_DATE_ORDER -> "The departure date must be after the arrival date. Please repeat the dates."
             ValidationCode.INVALID_NIGHTS -> "The minimum stay is one night. Please give a longer stay."
             ValidationCode.NIGHTS_MISMATCH ->
-                "The night count does not match the dates. The dates give ${issue.detail ?: "?"} nights. Please correct it."
+                "The night count does not match the dates. The dates give ${formattedNights(issue.detail, language)}. Please correct it."
             ValidationCode.TOO_FAR_IN_FUTURE -> "That date is quite far ahead. Please confirm it with reception."
             ValidationCode.MISSING_ADULTS, ValidationCode.INVALID_ADULT_COUNT -> "How many adults will be staying?"
             ValidationCode.MISSING_CHILDREN, ValidationCode.INVALID_CHILD_COUNT ->
@@ -185,6 +185,9 @@ object ConversationPrompts {
     }
 
     fun isPolish(language: String): Boolean = language.lowercase().startsWith("pl")
+
+    private fun formattedNights(detail: String?, language: String): String =
+        count(detail?.toIntOrNull(), language, "noc", "noce", "nocy", "night", "nights")
 
     private fun count(
         value: Int?,

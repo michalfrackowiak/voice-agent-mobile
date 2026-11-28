@@ -1,7 +1,9 @@
 package com.voiceagent.mobile
 
 import com.voiceagent.mobile.conversation.BookingSession
+import com.voiceagent.mobile.conversation.BookingState
 import com.voiceagent.mobile.persistence.CallInfo
+import com.voiceagent.mobile.recovery.CallRecoveryCodec
 import com.voiceagent.mobile.recovery.CallRecoveryCoordinator
 import com.voiceagent.mobile.recovery.CallRecoverySnapshotStore
 import com.voiceagent.mobile.recovery.CallRecoveryState
@@ -10,6 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -136,6 +139,49 @@ class CallRecoveryCoordinatorTest {
     }
 
     @Test
+    fun `stale recovery save is discarded after same call id reactivation`() {
+        val gateStarted = CountDownLatch(1)
+        val releaseGate = CountDownLatch(1)
+        val worker = Executors.newSingleThreadExecutor { Thread(it, "blocked-recovery") }
+        worker.execute {
+            gateStarted.countDown()
+            assertTrue(releaseGate.await(2, TimeUnit.SECONDS))
+        }
+        assertTrue(gateStarted.await(2, TimeUnit.SECONDS))
+
+        var session = BookingSession.empty("en", "call-1", "600100200")
+            .copy(
+                state = com.voiceagent.mobile.conversation.BookingState.DATES,
+                transcriptCount = 1,
+                guestName = "Old Guest",
+            )
+        var call: CallInfo? = CallInfo("call-1", "600100200", "incoming", 1_000L)
+        val store = FakeStore()
+        val coordinator = CallRecoveryCoordinator(
+            store = store,
+            sessionProvider = { session },
+            callProvider = { call },
+            committedProvider = { "REF-STALE" },
+            worker = worker,
+        )
+
+        coordinator.onEvent(VoiceAgentEvent.ResponseGenerated("old response"))
+
+        // Replacement activation reuses the same call ID before BookingAgent restores its session.
+        session = BookingSession.empty("en")
+        call = CallInfo("call-1", "600100200", "incoming", 2_000L)
+        coordinator.onEvent(VoiceAgentEvent.CallEnded)
+        coordinator.onEvent(VoiceAgentEvent.CallRecovered("call-1"))
+
+        releaseGate.countDown()
+        coordinator.awaitIdle()
+
+        assertEquals(1, store.clears)
+        assertEquals(0, store.saved.size)
+        coordinator.shutdown()
+    }
+
+    @Test
     fun `call ended clear wins over an in-flight recovery save`() {
         val call = CallInfo("call-1", "600100200", "incoming", 1_000L)
         val session = BookingSession.empty("en", "call-1", "600100200")
@@ -243,6 +289,300 @@ class CallRecoveryCoordinatorTest {
         coordinator.shutdown()
     }
 
+    @Test
+    fun `recovery decode rejects non-finite stt confidence`() {
+        val valid = CallRecoveryCodec.encode(
+            CallRecoveryState(
+                callId = "call-1",
+                phoneNumber = "600100200",
+                direction = "incoming",
+                startedAt = 1_000L,
+                session = BookingSession.empty("en", "call-1", "600100200"),
+            ),
+        )
+        val lines = valid.lines().toMutableList()
+        val session = lines[7].split('\t').toMutableList()
+        session[15] = Float.NaN.toRawBits().toString()
+        lines[7] = session.joinToString("\t")
+
+        assertTrue(
+            runCatching { CallRecoveryCodec.decode(lines.joinToString("\n")) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `recovery decode rejects out-of-range extraction confidence`() {
+        val valid = CallRecoveryCodec.encode(
+            CallRecoveryState(
+                callId = "call-1",
+                phoneNumber = "600100200",
+                direction = "incoming",
+                startedAt = 1_000L,
+                session = BookingSession.empty("en", "call-1", "600100200"),
+            ),
+        )
+        val lines = valid.lines().toMutableList()
+        val session = lines[7].split('\t').toMutableList()
+        session[14] = 2.0f.toRawBits().toString()
+        lines[7] = session.joinToString("\t")
+
+        assertTrue(
+            runCatching { CallRecoveryCodec.decode(lines.joinToString("\n")) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `recovery decode rejects blank call identity`() {
+        val valid = CallRecoveryCodec.encode(
+            CallRecoveryState(
+                callId = "call-1",
+                phoneNumber = "600100200",
+                direction = "incoming",
+                startedAt = 1_000L,
+                session = BookingSession.empty("en", "call-1", "600100200"),
+            ),
+        )
+        val lines = valid.lines().toMutableList()
+        lines[1] = "S" // blank callId
+        lines[3] = "S" // blank direction
+
+        assertTrue(
+            runCatching { CallRecoveryCodec.decode(lines.joinToString("\n")) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `recovery decode rejects blank session language`() {
+        val valid = CallRecoveryCodec.encode(
+            CallRecoveryState(
+                callId = "call-1",
+                phoneNumber = "600100200",
+                direction = "incoming",
+                startedAt = 1_000L,
+                session = BookingSession.empty("pl", "call-1", "600100200"),
+            ),
+        )
+        val lines = valid.lines().toMutableList()
+        val session = lines[7].split('\t').toMutableList()
+        session[0] = "S" // blank language
+        lines[7] = session.joinToString("\t")
+
+        assertTrue(
+            runCatching { CallRecoveryCodec.decode(lines.joinToString("\n")) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `recovery decode rejects inconsistent confirmation state`() {
+        val valid = CallRecoveryCodec.encode(
+            CallRecoveryState(
+                callId = "call-1",
+                phoneNumber = "600100200",
+                direction = "incoming",
+                startedAt = 1_000L,
+                session = BookingSession.empty("en", "call-1", "600100200"),
+            ),
+        )
+
+        fun mutate(state: String, confirmed: String): String {
+            val lines = valid.lines().toMutableList()
+            val session = lines[7].split('\t').toMutableList()
+            session[1] = state      // state
+            session[16] = confirmed // confirmed
+            lines[7] = session.joinToString("\t")
+            return lines.joinToString("\n")
+        }
+
+        assertTrue(
+            runCatching { CallRecoveryCodec.decode(mutate("DATES", "true")) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            runCatching { CallRecoveryCodec.decode(mutate("COMPLETED", "false")) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `recovery decode rejects out-of-range attempts`() {
+        val valid = CallRecoveryCodec.encode(
+            CallRecoveryState(
+                callId = "call-1",
+                phoneNumber = "600100200",
+                direction = "incoming",
+                startedAt = 1_000L,
+                session = BookingSession.empty("en", "call-1", "600100200"),
+            ),
+        )
+        val lines = valid.lines().toMutableList()
+        val session = lines[7].split('\t').toMutableList()
+        session[17] = Int.MAX_VALUE.toString() // attempts
+        lines[7] = session.joinToString("\t")
+
+        assertTrue(
+            runCatching { CallRecoveryCodec.decode(lines.joinToString("\n")) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `recovery decode rejects impossible booking counts`() {
+        val valid = CallRecoveryCodec.encode(
+            CallRecoveryState(
+                callId = "call-1",
+                phoneNumber = "600100200",
+                direction = "incoming",
+                startedAt = 1_000L,
+                session = BookingSession.empty("en", "call-1", "600100200"),
+            ),
+        )
+
+        fun mutateSession(fieldIndex: Int, value: String): String {
+            val lines = valid.lines().toMutableList()
+            val session = lines[7].split('\t').toMutableList()
+            session[fieldIndex] = value
+            lines[7] = session.joinToString("\t")
+            return lines.joinToString("\n")
+        }
+
+        assertTrue(
+            runCatching { CallRecoveryCodec.decode(mutateSession(9, "0")) } // rooms
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            runCatching { CallRecoveryCodec.decode(mutateSession(6, "0")) } // adults
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            runCatching { CallRecoveryCodec.decode(mutateSession(5, "0")) } // nights
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            runCatching { CallRecoveryCodec.decode(mutateSession(7, "-1")) } // children
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            runCatching { CallRecoveryCodec.decode(mutateSession(8, "18")) } // childAges
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `recovery decode rejects invalid session date order`() {
+        fun encoded(checkIn: LocalDate, checkOut: LocalDate): String = CallRecoveryCodec.encode(
+            CallRecoveryState(
+                callId = "call-1",
+                phoneNumber = "600100200",
+                direction = "incoming",
+                startedAt = 1_000L,
+                session = BookingSession.empty("en", "call-1", "600100200").copy(
+                    state = BookingState.CONFIRMATION,
+                    checkIn = checkIn,
+                    checkOut = checkOut,
+                    nights = 1,
+                    adults = 2,
+                    rooms = 1,
+                ),
+            ),
+        )
+
+        assertTrue(
+            runCatching {
+                CallRecoveryCodec.decode(
+                    encoded(LocalDate.of(2026, 1, 2), LocalDate.of(2026, 1, 1)),
+                )
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            runCatching {
+                CallRecoveryCodec.decode(
+                    encoded(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 1, 1)),
+                )
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+
+        val valid = CallRecoveryCodec.decode(
+            encoded(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 1, 2)),
+        )
+        assertEquals(LocalDate.of(2026, 1, 1), valid.session?.checkIn)
+        assertEquals(LocalDate.of(2026, 1, 2), valid.session?.checkOut)
+    }
+
+    @Test
+    fun `recovery decode rejects mismatched session call id`() {
+        fun encoded(sessionCallId: String?): String = CallRecoveryCodec.encode(
+            CallRecoveryState(
+                callId = "call-1",
+                phoneNumber = "600100200",
+                direction = "incoming",
+                startedAt = 1_000L,
+                session = BookingSession.empty("en", sessionCallId, "600100200"),
+            ),
+        )
+
+        listOf("call-2", " ", null).forEach { badSessionCallId ->
+            assertTrue(
+                runCatching { CallRecoveryCodec.decode(encoded(badSessionCallId)) }
+                    .exceptionOrNull() is IllegalArgumentException,
+            )
+        }
+        assertEquals(
+            "call-1",
+            CallRecoveryCodec.decode(encoded("call-1")).session?.callId,
+        )
+        assertEquals(
+            null,
+            CallRecoveryCodec.decode(
+                CallRecoveryCodec.encode(
+                    CallRecoveryState(
+                        callId = "call-1",
+                        phoneNumber = "600100200",
+                        direction = "incoming",
+                        startedAt = 1_000L,
+                        session = null,
+                    ),
+                ),
+            ).session,
+        )
+    }
+
+    @Test
+    fun `recovery decode rejects more child ages than children`() {
+        fun encoded(children: Int?, childAges: List<Int>): String = CallRecoveryCodec.encode(
+            CallRecoveryState(
+                callId = "call-1",
+                phoneNumber = "600100200",
+                direction = "incoming",
+                startedAt = 1_000L,
+                session = BookingSession.empty("en", "call-1", "600100200").copy(
+                    children = children,
+                    childAges = childAges,
+                ),
+            ),
+        )
+
+        assertTrue(
+            runCatching { CallRecoveryCodec.decode(encoded(1, listOf(5, 7))) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+        assertEquals(
+            listOf(5, 7),
+            CallRecoveryCodec.decode(encoded(2, listOf(5, 7))).session?.childAges,
+        )
+        assertEquals(
+            listOf(5),
+            CallRecoveryCodec.decode(encoded(null, listOf(5))).session?.childAges,
+        )
+        assertEquals(
+            listOf(5),
+            CallRecoveryCodec.decode(encoded(2, listOf(5))).session?.childAges,
+        )
+    }
+
     private class FakeStore : CallRecoverySnapshotStore {
         val saved = ArrayList<CallRecoveryState>()
         var clears = 0
@@ -255,5 +595,51 @@ class CallRecoveryCoordinatorTest {
         override fun clear() {
             clears++
         }
+    }
+
+    @Test
+    fun `recovery decode rejects invalid confirmed sessions`() {
+        fun encoded(session: BookingSession): String = CallRecoveryCodec.encode(
+            CallRecoveryState(
+                callId = "call-1",
+                phoneNumber = "600100200",
+                direction = "incoming",
+                startedAt = 1_000L,
+                session = session,
+            ),
+        )
+        fun confirmed(): BookingSession = BookingSession(
+            language = "en",
+            state = BookingState.COMPLETED,
+            callId = "call-1",
+            checkIn = LocalDate.of(2026, 12, 1),
+            checkOut = LocalDate.of(2026, 12, 3),
+            nights = 2,
+            adults = 2,
+            children = 0,
+            rooms = 1,
+            roomType = "double",
+            guestName = "Anna Smith",
+            phoneNumber = "+48123456789",
+            confirmed = true,
+        )
+
+        listOf(
+            confirmed().copy(nights = 5),
+            confirmed().copy(guestName = "", phoneNumber = "12345"),
+        ).forEach { invalid ->
+            assertTrue(
+                runCatching { CallRecoveryCodec.decode(encoded(invalid)) }
+                    .exceptionOrNull() is IllegalArgumentException,
+            )
+        }
+        assertEquals("call-1", CallRecoveryCodec.decode(encoded(confirmed())).session?.callId)
+
+        val inProgress = BookingSession.empty("en", "call-1", "600100200").copy(
+            checkIn = LocalDate.of(2026, 12, 1),
+            checkOut = LocalDate.of(2026, 12, 3),
+            nights = 5,
+        )
+        assertEquals(5, CallRecoveryCodec.decode(encoded(inProgress)).session?.nights)
     }
 }

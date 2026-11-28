@@ -110,8 +110,9 @@ next call or by `warmUp()`.
 
 ## Device compatibility
 
-These items cannot be executed in this environment (no Android SDK, Gradle, JDK or device). They
-remain manual verification tasks before real deployment; they are not claimed as completed here.
+These checks require real Android hardware and a live call path, so they remain manual verification
+tasks before real deployment; they are not claimed as completed here. The local Android SDK, Gradle
+and JDK toolchain is installed and debug compilation is verified.
 
 - [ ] Default dialer role can be granted on Android 12–15.
 - [ ] `enterBackgroundAudioProcessing()` is accepted on supported builds and the fallback audio
@@ -125,5 +126,5 @@ remain manual verification tasks before real deployment; they are not claimed as
 
 Pure-JVM tests in `Phase7HardeningTest.kt` cover the retry/network policy, memory policy, `VCALL1`
 codec, `VBACKUP2` encryption and fallback, database quarantine planning and TTS cache behaviour.
-Room KSP compilation, Compose compilation and all device checklists above still require a local
-Android toolchain and hardware.
+Room KSP compilation and Compose compilation are verified locally by `:app:assembleDebug`; the device
+checklists above still require Android hardware and manual validation.

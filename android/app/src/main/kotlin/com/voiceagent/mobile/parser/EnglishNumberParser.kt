@@ -63,6 +63,11 @@ class EnglishNumberParser : MapNumberParser() {
                 put("${units.getValue(hundred).first()} hundred ${canonicalUnder100.getValue(rest)}", base + rest)
             }
         }
+        // "a hundred" is a supported cardinal too, so its compounds must map to single numbers
+        // rather than leaving a stray "100" next to the trailing "twenty one".
+        for (rest in 1..99) {
+            put("a hundred ${canonicalUnder100.getValue(rest)}", 100 + rest)
+        }
 
         val ordinals = mapOf(
             1 to listOf("first"),

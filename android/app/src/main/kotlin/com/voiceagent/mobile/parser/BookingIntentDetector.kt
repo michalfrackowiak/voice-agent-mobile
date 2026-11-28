@@ -19,6 +19,11 @@ object BookingIntentDetector {
     fun intent(text: String): BookingIntent = when {
         matches(CANCELLATION_MARKERS, text) -> BookingIntent.CANCELLATION
         matches(CHANGE_MARKERS, text) -> BookingIntent.CHANGE
+        // "Do you have a room?" / "Czy macie pokoj?" are booking openers that use the same
+        // question form as generic information requests. One article or room-type adjective may
+        // sit between the opener and the room noun; broad questions such as "do you have parking"
+        // stay INFORMATION. Check these before the broad INFORMATION openers.
+        AVAILABILITY_PATTERN.containsMatchIn(text) -> BookingIntent.NEW_BOOKING
         matches(INFORMATION_MARKERS, text) -> BookingIntent.INFORMATION
         matches(BOOKING_MARKERS, text) -> BookingIntent.NEW_BOOKING
         else -> BookingIntent.UNKNOWN
@@ -78,12 +83,19 @@ object BookingIntentDetector {
     private val CANCELLATION_MARKERS = listOf(
         "anulowac", "anuluj", "rezygnowac", "rezygnuje", "odwolac", "cancel", "cancellation",
     )
+    private val AVAILABILITY_PATTERN = Regex(
+        "(?<!\\p{L})(?:do you have|czy macie)" +
+            "(?:\\s+(?:a|the|some))?" +
+            "(?:\\s+(?:single|double|twin|family|suite|apartament|jednosobowy|jednoosobowy|" +
+            "dwuosobowy|podwojny|blizniaczy|rodzinny))?" +
+            "\\s+(?:rooms?|pokoje?)(?!\\p{L})",
+    )
     private val INFORMATION_MARKERS = listOf(
         "informacja", "informacje", "informacji", "information", "what time", "godziny otwarcia",
         "czy macie", "do you have",
     )
     private val YES_MARKERS = listOf(
-        "tak", "potwierdzam", "zgadzam sie", "zgoda", "oczywiscie", "yes", "yeah", "yep",
+        "tak", "dobrze", "potwierdzam", "zgadzam sie", "zgoda", "oczywiscie", "yes", "yeah", "yep",
         "confirm", "confirmed", "correct", "that s correct", "sure", "ok", "okay",
     )
     private val NO_MARKERS = listOf(
@@ -98,7 +110,12 @@ object BookingIntentDetector {
      * filler words keep unrelated earlier clauses from swallowing a clear "yes".
      */
     private val NEGATED_POSITIVE_PREFIX = Regex(
-        "(?<!\\p{L})(?:cannot|do not|don t|won t|would not|can t|never|not|nie)" +
+        "(?<!\\p{L})(?:cannot|do not|don t|won t|would not|can t|never|not|nie" +
+            // TextNormalizer turns apostrophes into spaces, so "wouldn't" arrives as "wouldn t".
+            // Omitting these common contractions let "I wouldn't confirm" classify as YES and
+            // commit a booking against an explicit refusal.
+            "|wouldn t|couldn t|shouldn t|isn t|aren t|wasn t|weren t" +
+            "|doesn t|didn t|hasn t|haven t|hadn t|mustn t)" +
             "(?:[\\s,;:-]+[a-z]+){0,5}[\\s,;:-]*$",
     )
 }

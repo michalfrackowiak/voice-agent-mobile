@@ -10,10 +10,18 @@ object PinAttemptPolicy {
         val lockedUntilMs: Long = 0L,
     )
 
-    /** Expired lockouts and out-of-range persisted values return to a clean state. */
+    /** Expired lockouts, impossible persisted lockout pairs, and out-of-range values return to a clean state. */
     fun normalize(state: State, nowMillis: Long): State {
-        val failures = state.failures.coerceIn(0, MAX_FAILURES)
-        val lockedUntil = state.lockedUntilMs.coerceAtLeast(0L)
+        // Persisted counters/timestamps outside their valid domains are treated as corrupt and
+        // reset, rather than being clamped into a plausible-looking (but still wrong) state.
+        // A live lockout is only reachable after MAX_FAILURES failures, so both a future
+        // lockedUntilMs with fewer failures and MAX_FAILURES without a lockout timestamp are
+        // impossible persisted pairs and are treated as corrupt.
+        if (state.failures !in 0..MAX_FAILURES || state.lockedUntilMs < 0L) return State()
+        if (state.lockedUntilMs > nowMillis && state.failures < MAX_FAILURES) return State()
+        if (state.failures == MAX_FAILURES && state.lockedUntilMs == 0L) return State()
+        val failures = state.failures
+        val lockedUntil = state.lockedUntilMs
         return if (lockedUntil > 0L && lockedUntil <= nowMillis) {
             State()
         } else {

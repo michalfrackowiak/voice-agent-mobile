@@ -21,7 +21,10 @@ sealed interface VoiceAgentEvent {
     ) : VoiceAgentEvent
 
     /** [language] is the prompt's language when it can differ from the configured call language. */
-    data class ResponseGenerated(val text: String, val language: String? = null) : VoiceAgentEvent
+    data class ResponseGenerated(val text: String, val language: String? = null) : VoiceAgentEvent {
+        /** Captured when the reply is created, before the bus snapshots listeners for dispatch. */
+        val emittedAtNanos: Long = System.nanoTime()
+    }
 
     data object CallEnded : VoiceAgentEvent
 

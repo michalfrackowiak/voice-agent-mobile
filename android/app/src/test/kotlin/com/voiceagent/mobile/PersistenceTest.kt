@@ -144,8 +144,9 @@ class PersistenceTest {
                 sampleBooking(),
                 sampleBooking().copy(
                     reference = "VA-20261122-00000002",
+                    callId = "call_2",
                     status = BookingStatus.CANCELLED,
-                    confirmedAt = null,
+                    confirmedAt = 1_500L,
                     phoneNumber = null,
                     specialRequests = emptyList(),
                     sttConfidence = null,
@@ -165,7 +166,10 @@ class PersistenceTest {
                     lastEvent = "done",
                 ),
             ),
-            inventory = listOf(RoomInventoryRecord("suite", 4, 1, 123L)),
+            inventory = listOf(
+                RoomInventoryRecord("double", 4, 2, 123L),
+                RoomInventoryRecord("suite", 4, 0, 456L),
+            ),
             history = listOf(
                 BookingStatusChange(
                     bookingReference = "VA-20261122-00000001",
@@ -188,6 +192,459 @@ class PersistenceTest {
         assertEquals("VBACKUP1", encoded.lines().first())
         assertEquals("END", encoded.lines().last { it.isNotBlank() })
         assertEquals(snapshot, BookingBackupCodec.decode(encoded))
+    }
+
+    @Test
+    fun `restored booking room type is normalized`() {
+        val restored = mutableListOf<BookingEntity>()
+        val bookings = object : StubBookingDao() {
+            override fun insertBooking(booking: BookingEntity) {
+                restored += booking
+            }
+        }
+
+        bookings.replaceAll(
+            PersistenceSnapshot(
+                bookings = listOf(sampleBooking().copy(roomType = "SUITE")),
+            ),
+        )
+
+        assertEquals("suite", restored.single().roomType)
+    }
+
+    @Test
+    fun `backup decode rejects confirmed booking without confirmation time`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(bookings = listOf(sampleBooking().copy(confirmedAt = null))),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects confirmation time on non-confirmed non-cancelled booking`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(
+                bookings = listOf(
+                    sampleBooking().copy(
+                        status = BookingStatus.PENDING,
+                        confirmedAt = 1_500L,
+                        inventoryChecked = false,
+                    ),
+                ),
+            ),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects confirmed booking without inventory check`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(bookings = listOf(sampleBooking().copy(inventoryChecked = false))),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects inventory checked on non-confirmed non-cancelled booking`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(
+                bookings = listOf(
+                    sampleBooking().copy(
+                        status = BookingStatus.PENDING,
+                        confirmedAt = null,
+                        inventoryChecked = true,
+                    ),
+                ),
+            ),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects inventory checked booking without confirmation time`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(
+                bookings = listOf(
+                    sampleBooking().copy(
+                        status = BookingStatus.CANCELLED,
+                        confirmedAt = null,
+                        inventoryChecked = true,
+                        rooms = 1,
+                        roomType = "double",
+                    ),
+                ),
+                inventory = listOf(
+                    RoomInventoryRecord("double", capacity = 2, reserved = 1, updatedAt = 1L),
+                ),
+            ),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects cancelled booking with confirmation time but no inventory check`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(
+                bookings = listOf(
+                    sampleBooking().copy(
+                        status = BookingStatus.CANCELLED,
+                        confirmedAt = 1_500L,
+                        inventoryChecked = false,
+                        rooms = 1,
+                        roomType = "double",
+                    ),
+                ),
+                inventory = listOf(
+                    RoomInventoryRecord("double", capacity = 2, reserved = 0, updatedAt = 1L),
+                ),
+            ),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects invalid booking room count`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(bookings = listOf(sampleBooking().copy(rooms = 0))),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects other impossible booking counts`() {
+        val invalidBookings = listOf(
+            sampleBooking().copy(nights = 0),
+            sampleBooking().copy(adults = 0),
+            sampleBooking().copy(adults = 11),
+            sampleBooking().copy(children = -1),
+            sampleBooking().copy(children = 11),
+            sampleBooking().copy(rooms = 11),
+        )
+        invalidBookings.forEach { booking ->
+            val backup = BookingBackupCodec.encode(
+                PersistenceSnapshot(bookings = listOf(booking)),
+            )
+            assertTrue(
+                runCatching { BookingBackupCodec.decode(backup) }
+                    .exceptionOrNull() is IllegalArgumentException,
+            )
+        }
+    }
+
+    @Test
+    fun `backup decode rejects blank booking reference`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(bookings = listOf(sampleBooking().copy(reference = ""))),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects blank call id`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(
+                calls = listOf(
+                    CallSessionRecord(
+                        callId = "",
+                        phoneNumber = null,
+                        direction = "inbound",
+                        startedAt = 1L,
+                    ),
+                ),
+            ),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects blank booking call id`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(bookings = listOf(sampleBooking().copy(callId = ""))),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects malformed or out-of-order booking dates`() {
+        fun backupFor(checkIn: String, checkOut: String): String = BookingBackupCodec.encode(
+            PersistenceSnapshot(
+                bookings = listOf(sampleBooking().copy(checkIn = checkIn, checkOut = checkOut)),
+                inventory = listOf(RoomInventoryRecord("double", 2, 1, 1L)),
+            ),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backupFor("12/01/2026", "2026-12-03")) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backupFor("2026-12-04", "2026-12-01")) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backupFor("2026-12-01", "2026-12-01")) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+
+        val valid = BookingBackupCodec.decode(backupFor("2026-12-01", "2026-12-03"))
+        assertEquals("2026-12-01", valid.bookings.single().checkIn)
+        assertEquals("2026-12-03", valid.bookings.single().checkOut)
+    }
+
+    @Test
+    fun `backup decode rejects blank history booking reference`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(
+                history = listOf(
+                    BookingStatusChange(
+                        bookingReference = "",
+                        fromStatus = null,
+                        toStatus = BookingStatus.CONFIRMED,
+                        reason = "confirmed",
+                        changedAt = 1_000L,
+                    ),
+                ),
+            ),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects duplicate booking call id`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(
+                bookings = listOf(
+                    sampleBooking().copy(reference = "VA-20261201-AAAA1111", callId = "call-dup"),
+                    sampleBooking().copy(reference = "VA-20261201-BBBB2222", callId = "call-dup"),
+                ),
+            ),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects duplicate booking reference`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(
+                bookings = listOf(
+                    sampleBooking().copy(reference = "VA-20261201-AAAA1111", callId = "call-1"),
+                    sampleBooking().copy(reference = "VA-20261201-AAAA1111", callId = "call-2"),
+                ),
+            ),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects duplicate inventory room type`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(
+                inventory = listOf(
+                    RoomInventoryRecord("standard", 2, 2, 100L),
+                    RoomInventoryRecord("standard", 2, 0, 200L),
+                ),
+            ),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects inventory reserved mismatch for checked bookings`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(
+                bookings = listOf(
+                    sampleBooking().copy(
+                        status = BookingStatus.CONFIRMED,
+                        confirmedAt = 1_500L,
+                        inventoryChecked = true,
+                        rooms = 2,
+                        roomType = "double",
+                    ),
+                ),
+                inventory = listOf(
+                    RoomInventoryRecord("double", capacity = 2, reserved = 0, updatedAt = 1L),
+                ),
+            ),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects duplicate call id`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(
+                calls = listOf(
+                    CallSessionRecord(
+                        callId = "call-dup",
+                        phoneNumber = null,
+                        direction = "inbound",
+                        startedAt = 1L,
+                    ),
+                    CallSessionRecord(
+                        callId = "call-dup",
+                        phoneNumber = null,
+                        direction = "outbound",
+                        startedAt = 2L,
+                    ),
+                ),
+            ),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects negative call transcript count`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(
+                calls = listOf(
+                    CallSessionRecord(
+                        callId = "call-1",
+                        phoneNumber = null,
+                        direction = "inbound",
+                        startedAt = 1L,
+                        transcriptCount = 0,
+                    ),
+                ),
+            ),
+        )
+        val lines = backup.lines().toMutableList()
+        val callIndex = lines.indexOfFirst { it.startsWith("C\t") }
+        val call = lines[callIndex].split('\t').toMutableList()
+        call[9] = "-1" // transcriptCount
+        lines[callIndex] = call.joinToString("\t")
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(lines.joinToString("\n")) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects non-finite booking confidence`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(bookings = listOf(sampleBooking())),
+        )
+        val lines = backup.lines().toMutableList()
+        val bookingIndex = lines.indexOfFirst { it.startsWith("B\t") }
+        val booking = lines[bookingIndex].split('\t').toMutableList()
+        booking[19] = Float.NaN.toRawBits().toString() // sttConfidence
+        lines[bookingIndex] = booking.joinToString("\t")
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(lines.joinToString("\n")) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects out-of-range booking confidence`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(bookings = listOf(sampleBooking())),
+        )
+        val lines = backup.lines().toMutableList()
+        val bookingIndex = lines.indexOfFirst { it.startsWith("B\t") }
+        val booking = lines[bookingIndex].split('\t').toMutableList()
+        booking[18] = 2.0f.toRawBits().toString() // extractionConfidence
+        lines[bookingIndex] = booking.joinToString("\t")
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(lines.joinToString("\n")) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `restored inventory keys are normalized so admin edits target the same row`() {
+        val restored = mutableListOf<RoomInventoryEntity>()
+        val bookings = object : StubBookingDao() {
+            override fun insertInventory(item: RoomInventoryEntity) {
+                restored += item
+            }
+        }
+        bookings.replaceAll(
+            PersistenceSnapshot(
+                inventory = listOf(RoomInventoryRecord("SUITE", 4, 1, 123L)),
+            ),
+        )
+
+        assertEquals(1, restored.size)
+        val row = restored.single()
+        assertEquals("suite", row.roomType)
+        assertEquals(4, row.capacity)
+        assertEquals(1, row.reserved)
+
+        val inventory = FakeRoomInventoryDao(row)
+        val repository = BookingRepository(
+            bookings = bookings,
+            calls = StubCallSessionDao(),
+            inventory = inventory,
+        )
+        assertTrue(repository.updateRoomInventory("SUITE", 5))
+        assertEquals(5, inventory.find("suite")?.capacity)
     }
 
     @Test
@@ -254,6 +711,42 @@ class PersistenceTest {
         assertEquals("VA-hangup", coordinator.committedReference)
         assertEquals(1, coordinator.storedBookingCount)
         assertEquals(1, store.finishedCalls)
+        coordinator.shutdown()
+    }
+
+    @Test
+    fun `call end retries confirmed commit when same call id is reactivated before worker runs`() {
+        val worker = Executors.newSingleThreadExecutor { Thread(it, "persistence-test") }
+        val gate = CountDownLatch(1)
+        val store = FakeStore(
+            results = listOf(
+                CommitResult.Failed("db locked"),
+                CommitResult.Stored("VA-001"),
+            ),
+        )
+        val call = CallInfo("call_1", "+48123456789", "incoming", 1_000L)
+        val session = completedSession(confirmed = true)
+        val coordinator = BookingPersistenceCoordinator(
+            store = store,
+            bookingProvider = { session },
+            callProvider = { call },
+            worker = worker,
+        )
+
+        coordinator.onEvent(VoiceAgentEvent.CallStarted)
+        coordinator.awaitIdle()
+        coordinator.onEvent(VoiceAgentEvent.ResponseGenerated("summary"))
+        coordinator.awaitIdle()
+        assertEquals(1, store.commitCalls) // transient failure, no terminal commit
+
+        worker.submit(java.util.concurrent.Callable { gate.await(5, TimeUnit.SECONDS) })
+        coordinator.onEvent(VoiceAgentEvent.CallEnded)
+        coordinator.onEvent(VoiceAgentEvent.CallStarted) // same callId, new activation before worker runs CallEnded
+        gate.countDown()
+        coordinator.awaitIdle()
+
+        assertEquals(2, store.commitCalls)
+        assertTrue(store.lastCommitResult is CommitResult.Stored)
         coordinator.shutdown()
     }
 
@@ -650,6 +1143,759 @@ class PersistenceTest {
     }
 
     @Test
+    fun `repository rejects commit when call id is blank`() {
+        val bookings = RecordingBookingDao(reserveResult = 1)
+        val repository = BookingRepository(
+            bookings = bookings,
+            calls = StubCallSessionDao(),
+            inventory = FakeRoomInventoryDao(RoomInventoryEntity("double", 20, 0, 0L)),
+        )
+
+        val result = repository.commit(completedSession(confirmed = true).copy(callId = ""))
+
+        assertEquals(CommitResult.Rejected("booking has no call id"), result)
+        assertEquals(0, bookings.count())
+    }
+
+    @Test
+    fun `repository rejects commit when booking counts are invalid`() {
+        val bookings = RecordingBookingDao(reserveResult = 1)
+        val repository = BookingRepository(
+            bookings = bookings,
+            calls = StubCallSessionDao(),
+            inventory = FakeRoomInventoryDao(RoomInventoryEntity("double", 20, 0, 0L)),
+        )
+        val valid = completedSession(confirmed = true)
+
+        listOf(
+            valid.copy(nights = 0),
+            valid.copy(adults = 0),
+            valid.copy(adults = 11),
+            valid.copy(children = -1),
+            valid.copy(children = 11),
+            valid.copy(rooms = 0),
+            valid.copy(rooms = 11),
+        ).forEach { invalid ->
+            val result = repository.commit(invalid)
+            assertTrue("Expected Rejected but was $result for $invalid", result is CommitResult.Rejected)
+        }
+        assertEquals(0, bookings.count())
+
+        assertTrue(repository.commit(valid) is CommitResult.Stored)
+        assertEquals(1, bookings.count())
+    }
+
+    @Test
+    fun `repository rejects commit when booking dates are missing`() {
+        val bookings = RecordingBookingDao(reserveResult = 1)
+        val repository = BookingRepository(
+            bookings = bookings,
+            calls = StubCallSessionDao(),
+            inventory = FakeRoomInventoryDao(RoomInventoryEntity("double", 20, 0, 0L)),
+        )
+        val valid = completedSession(confirmed = true)
+
+        assertEquals(
+            CommitResult.Rejected("booking has invalid dates"),
+            repository.commit(valid.copy(checkIn = null)),
+        )
+        assertEquals(
+            CommitResult.Rejected("booking has invalid dates"),
+            repository.commit(valid.copy(checkOut = null)),
+        )
+        assertEquals(0, bookings.count())
+        assertEquals(0, bookings.reserves)
+
+        assertTrue(repository.commit(valid) is CommitResult.Stored)
+        assertEquals(1, bookings.count())
+        assertEquals(1, bookings.reserves)
+    }
+
+    @Test
+    fun `repository rejects commit when booking dates are out of order`() {
+        val bookings = RecordingBookingDao(reserveResult = 1)
+        val repository = BookingRepository(
+            bookings = bookings,
+            calls = StubCallSessionDao(),
+            inventory = FakeRoomInventoryDao(RoomInventoryEntity("double", 20, 0, 0L)),
+        )
+        val valid = completedSession(confirmed = true)
+        val invalidDates = listOf(
+            valid.copy(
+                checkIn = LocalDate.of(2026, 12, 3),
+                checkOut = LocalDate.of(2026, 12, 1),
+            ),
+            valid.copy(
+                checkIn = LocalDate.of(2026, 12, 1),
+                checkOut = LocalDate.of(2026, 12, 1),
+            ),
+        )
+
+        invalidDates.forEach { invalid ->
+            assertEquals(
+                CommitResult.Rejected("booking has invalid dates"),
+                repository.commit(invalid),
+            )
+        }
+        assertEquals(0, bookings.count())
+        assertEquals(0, bookings.reserves)
+
+        assertTrue(repository.commit(valid) is CommitResult.Stored)
+        assertEquals(1, bookings.count())
+        assertEquals(1, bookings.reserves)
+    }
+
+    @Test
+    fun `repository commit is idempotent for an already committed call`() {
+        val bookings = RecordingBookingDao(reserveResult = 1)
+        val repository = BookingRepository(
+            bookings = bookings,
+            calls = StubCallSessionDao(),
+            inventory = FakeRoomInventoryDao(RoomInventoryEntity("double", 20, 0, 0L)),
+        )
+        val session = completedSession(confirmed = true)
+
+        val first = repository.commit(session)
+        val second = repository.commit(session)
+
+        assertTrue(first is CommitResult.Stored)
+        assertEquals(1, bookings.count())
+        assertEquals(first, second)
+    }
+
+    @Test
+    fun `changeStatus to confirmed sets confirmedAt`() {
+        val now = 5_000L
+        val booking = BookingEntity(
+            reference = "VA-20261122-00000001",
+            callId = "call_1",
+            language = "pl",
+            checkIn = "2026-12-01",
+            checkOut = "2026-12-03",
+            nights = 2,
+            adults = 2,
+            children = 0,
+            rooms = 1,
+            roomType = "double",
+            guestName = "Anna Smith",
+            phoneNumber = "+48123456789",
+            specialRequests = "",
+            status = BookingStatus.PENDING.name,
+            createdAt = 1_000L,
+            confirmedAt = null,
+            updatedAt = 1_000L,
+            extractionConfidence = 0.91f,
+            sttConfidence = 0.88f,
+            inventoryChecked = true,
+        )
+        val bookings = mutableListOf(booking)
+        val dao = object : StubBookingDao() {
+            override fun statusOf(reference: String): String? =
+                bookings.firstOrNull { it.reference == reference }?.status
+
+            override fun allBookings(): List<BookingEntity> = bookings.toList()
+
+            override fun updateStatus(reference: String, status: String, now: Long) {
+                // Mirrors SQL: status, updated_at, and confirmed_at on first confirmation.
+                val index = bookings.indexOfFirst { it.reference == reference }
+                if (index >= 0) {
+                    val current = bookings[index]
+                    bookings[index] = current.copy(
+                        status = status,
+                        updatedAt = now,
+                        confirmedAt = if (status == BookingStatus.CONFIRMED.name && current.confirmedAt == null) {
+                            now
+                        } else {
+                            current.confirmedAt
+                        },
+                    )
+                }
+            }
+
+            override fun insertHistory(history: BookingStatusHistoryEntity) = Unit
+        }
+
+        dao.changeStatus(booking.reference, BookingStatus.CONFIRMED, "admin confirmed", now)
+
+        assertEquals(now, bookings.single().confirmedAt)
+    }
+
+    @Test
+    fun `changeStatus to confirmed reserves inventory when not yet checked`() {
+        val now = 5_000L
+        val booking = BookingEntity(
+            reference = "VA-20261122-00000001",
+            callId = "call_1",
+            language = "pl",
+            checkIn = "2026-12-01",
+            checkOut = "2026-12-03",
+            nights = 2,
+            adults = 2,
+            children = 0,
+            rooms = 2,
+            roomType = "double",
+            guestName = "Anna Smith",
+            phoneNumber = "+48123456789",
+            specialRequests = "",
+            status = BookingStatus.PENDING.name,
+            createdAt = 1_000L,
+            confirmedAt = null,
+            updatedAt = 1_000L,
+            extractionConfidence = 0.91f,
+            sttConfidence = 0.88f,
+            inventoryChecked = false,
+        )
+        var reservedRoomType: String? = null
+        var reservedRooms = -1
+        var markedChecked: String? = null
+        val dao = object : StubBookingDao() {
+            override fun statusOf(reference: String): String? =
+                booking.takeIf { it.reference == reference }?.status
+
+            override fun allBookings(): List<BookingEntity> = listOf(booking)
+
+            override fun reserve(roomType: String, rooms: Int, now: Long): Int {
+                reservedRoomType = roomType
+                reservedRooms = rooms
+                return 1
+            }
+
+            override fun markInventoryChecked(reference: String) {
+                markedChecked = reference
+            }
+
+            override fun updateStatus(reference: String, status: String, now: Long) = Unit
+            override fun insertHistory(history: BookingStatusHistoryEntity) = Unit
+        }
+
+        dao.changeStatus(booking.reference, BookingStatus.CONFIRMED, "admin confirmed", now)
+
+        assertEquals("double", reservedRoomType)
+        assertEquals(2, reservedRooms)
+        assertEquals(booking.reference, markedChecked)
+    }
+
+    @Test
+    fun `changeStatus to confirmed reserves canonical room type for non-canonical booking`() {
+        val now = 5_000L
+        val booking = BookingEntity(
+            reference = "VA-20261122-00000001",
+            callId = "call_1",
+            language = "pl",
+            checkIn = "2026-12-01",
+            checkOut = "2026-12-03",
+            nights = 2,
+            adults = 2,
+            children = 0,
+            rooms = 1,
+            roomType = "SUITE",
+            guestName = "Anna Smith",
+            phoneNumber = "+48123456789",
+            specialRequests = "",
+            status = BookingStatus.PENDING.name,
+            createdAt = 1_000L,
+            confirmedAt = null,
+            updatedAt = 1_000L,
+            extractionConfidence = 0.91f,
+            sttConfidence = 0.88f,
+            inventoryChecked = false,
+        )
+        var reservedRoomType: String? = null
+        var reservedRooms = -1
+        var markedChecked: String? = null
+        var updatedRoomType: Pair<String, String>? = null
+        var updatedStatus: String? = null
+        val dao = object : StubBookingDao() {
+            override fun statusOf(reference: String): String? =
+                booking.takeIf { it.reference == reference }?.status
+
+            override fun allBookings(): List<BookingEntity> = listOf(booking)
+
+            override fun reserve(roomType: String, rooms: Int, now: Long): Int {
+                reservedRoomType = roomType
+                reservedRooms = rooms
+                return 1
+            }
+
+            override fun updateRoomType(reference: String, roomType: String) {
+                updatedRoomType = reference to roomType
+            }
+
+            override fun markInventoryChecked(reference: String) {
+                markedChecked = reference
+            }
+
+            override fun updateStatus(reference: String, status: String, now: Long) {
+                updatedStatus = status
+            }
+            override fun insertHistory(history: BookingStatusHistoryEntity) = Unit
+        }
+
+        dao.changeStatus(booking.reference, BookingStatus.CONFIRMED, "admin confirmed", now)
+
+        assertEquals("suite", reservedRoomType)
+        assertEquals(1, reservedRooms)
+        assertEquals(booking.reference to "suite", updatedRoomType)
+        assertEquals(booking.reference, markedChecked)
+        assertEquals(BookingStatus.CONFIRMED.name, updatedStatus)
+    }
+
+    @Test
+    fun `changeStatus to confirmed rejects unchecked booking with invalid room count`() {
+        val booking = BookingEntity(
+            reference = "VA-20261122-00000001",
+            callId = "call_1",
+            language = "pl",
+            checkIn = "2026-12-01",
+            checkOut = "2026-12-03",
+            nights = 2,
+            adults = 2,
+            children = 0,
+            rooms = 0,
+            roomType = "double",
+            guestName = "Anna Smith",
+            phoneNumber = "+48123456789",
+            specialRequests = "",
+            status = BookingStatus.PENDING.name,
+            createdAt = 1_000L,
+            confirmedAt = null,
+            updatedAt = 1_000L,
+            extractionConfidence = 0.91f,
+            sttConfidence = 0.88f,
+            inventoryChecked = false,
+        )
+        val bookings = mutableListOf(booking)
+        var reserveCalled = false
+        val dao = object : StubBookingDao() {
+            override fun statusOf(reference: String): String? =
+                bookings.firstOrNull { it.reference == reference }?.status
+
+            override fun allBookings(): List<BookingEntity> = bookings.toList()
+
+            override fun reserve(roomType: String, rooms: Int, now: Long): Int {
+                reserveCalled = true
+                return 1
+            }
+
+            override fun markInventoryChecked(reference: String) = Unit
+
+            override fun updateStatus(reference: String, status: String, now: Long) {
+                val index = bookings.indexOfFirst { it.reference == reference }
+                if (index >= 0) {
+                    val current = bookings[index]
+                    bookings[index] = current.copy(
+                        status = status,
+                        updatedAt = now,
+                        confirmedAt = if (status == BookingStatus.CONFIRMED.name && current.confirmedAt == null) {
+                            now
+                        } else {
+                            current.confirmedAt
+                        },
+                    )
+                }
+            }
+
+            override fun insertHistory(history: BookingStatusHistoryEntity) = Unit
+        }
+
+        val error = runCatching {
+            dao.changeStatus(booking.reference, BookingStatus.CONFIRMED, "admin confirmed", 5_000L)
+        }.exceptionOrNull()
+
+        assertTrue(error is com.voiceagent.mobile.persistence.core.InsufficientCapacityException)
+        assertFalse(reserveCalled)
+        assertEquals(BookingStatus.PENDING.name, bookings.single().status)
+        assertNull(bookings.single().confirmedAt)
+    }
+
+    @Test
+    fun `commit rejects unchecked booking with invalid inventory state`() {
+        val booking = BookingEntity(
+            reference = "VA-20261122-00000001",
+            callId = "call_1",
+            language = "pl",
+            checkIn = "2026-12-01",
+            checkOut = "2026-12-03",
+            nights = 2,
+            adults = 2,
+            children = 0,
+            rooms = 0,
+            roomType = "double",
+            guestName = "Anna Smith",
+            phoneNumber = "+48123456789",
+            specialRequests = "",
+            status = BookingStatus.CONFIRMED.name,
+            createdAt = 1_000L,
+            confirmedAt = 1_000L,
+            updatedAt = 1_000L,
+            extractionConfidence = 0.91f,
+            sttConfidence = 0.88f,
+            inventoryChecked = false,
+        )
+        var inserted = false
+        val dao = object : StubBookingDao() {
+            override fun insertBooking(booking: BookingEntity) {
+                inserted = true
+            }
+
+            override fun reserve(roomType: String, rooms: Int, now: Long): Int = 1
+            override fun insertHistory(history: BookingStatusHistoryEntity) = Unit
+        }
+
+        val error = runCatching {
+            dao.commit(booking, "double", 0, 2_000L)
+        }.exceptionOrNull()
+
+        assertTrue(error is com.voiceagent.mobile.persistence.core.InsufficientCapacityException)
+        assertFalse(inserted)
+    }
+
+    @Test
+    fun `commit rejects non-confirmed booking status`() {
+        val booking = BookingEntity(
+            reference = "VA-20261126-00000001",
+            callId = "call-pending",
+            language = "pl",
+            checkIn = "2026-12-01",
+            checkOut = "2026-12-03",
+            nights = 2,
+            adults = 2,
+            children = 0,
+            rooms = 1,
+            roomType = "double",
+            guestName = "Anna Smith",
+            phoneNumber = "+48123456789",
+            specialRequests = "",
+            status = BookingStatus.PENDING.name,
+            createdAt = 1_000L,
+            confirmedAt = null,
+            updatedAt = 1_000L,
+            extractionConfidence = 0.91f,
+            sttConfidence = 0.88f,
+            inventoryChecked = false,
+        )
+        var inserted = false
+        var reserved = false
+        var markedChecked = false
+        var historyInserted = false
+        val dao = object : StubBookingDao() {
+            override fun insertBooking(booking: BookingEntity) {
+                inserted = true
+            }
+
+            override fun reserve(roomType: String, rooms: Int, now: Long): Int {
+                reserved = true
+                return 1
+            }
+
+            override fun markInventoryChecked(reference: String) {
+                markedChecked = true
+            }
+
+            override fun insertHistory(history: BookingStatusHistoryEntity) {
+                historyInserted = true
+            }
+        }
+
+        val error = runCatching {
+            dao.commit(booking, "double", 1, 2_000L)
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalArgumentException)
+        assertFalse(inserted)
+        assertFalse(reserved)
+        assertFalse(markedChecked)
+        assertFalse(historyInserted)
+    }
+
+    @Test
+    fun `commit rejects mismatched inventory reservation args`() {
+        val booking = BookingEntity(
+            reference = "VA-20261126-00000009",
+            callId = "call-mismatch",
+            language = "en",
+            checkIn = "2026-12-01",
+            checkOut = "2026-12-03",
+            nights = 2,
+            adults = 2,
+            children = 0,
+            rooms = 5,
+            roomType = "suite",
+            guestName = "Alex Smith",
+            phoneNumber = "+48123456789",
+            specialRequests = "",
+            status = BookingStatus.CONFIRMED.name,
+            createdAt = 1_000L,
+            confirmedAt = 1_000L,
+            updatedAt = 1_000L,
+            extractionConfidence = 0.91f,
+            sttConfidence = 0.88f,
+            inventoryChecked = false,
+        )
+        var inserted = false
+        var reservedRoomType: String? = null
+        var reservedRooms: Int? = null
+        var markedChecked = false
+        var historyInserted = false
+        val dao = object : StubBookingDao() {
+            override fun insertBooking(booking: BookingEntity) {
+                inserted = true
+            }
+
+            override fun reserve(roomType: String, rooms: Int, now: Long): Int {
+                reservedRoomType = roomType
+                reservedRooms = rooms
+                return 1
+            }
+
+            override fun markInventoryChecked(reference: String) {
+                markedChecked = true
+            }
+
+            override fun insertHistory(history: BookingStatusHistoryEntity) {
+                historyInserted = true
+            }
+        }
+
+        val error = runCatching {
+            dao.commit(booking, "standard", 1, 2_000L)
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalArgumentException)
+        assertFalse(inserted)
+        assertTrue(reservedRoomType == null)
+        assertTrue(reservedRooms == null)
+        assertFalse(markedChecked)
+        assertFalse(historyInserted)
+    }
+
+    @Test
+    fun `commit rejects blank call id`() {
+        val booking = BookingEntity(
+            reference = "VA-20261126-00000010",
+            callId = " ",
+            language = "en",
+            checkIn = "2026-12-01",
+            checkOut = "2026-12-03",
+            nights = 2,
+            adults = 2,
+            children = 0,
+            rooms = 1,
+            roomType = "double",
+            guestName = "Alex Smith",
+            phoneNumber = "+48123456789",
+            specialRequests = "",
+            status = BookingStatus.CONFIRMED.name,
+            createdAt = 1_000L,
+            confirmedAt = 1_000L,
+            updatedAt = 1_000L,
+            extractionConfidence = 0.91f,
+            sttConfidence = 0.88f,
+            inventoryChecked = false,
+        )
+        var inserted = false
+        var reserved = false
+        var markedChecked = false
+        var historyInserted = false
+        val dao = object : StubBookingDao() {
+            override fun insertBooking(booking: BookingEntity) {
+                inserted = true
+            }
+
+            override fun reserve(roomType: String, rooms: Int, now: Long): Int {
+                reserved = true
+                return 1
+            }
+
+            override fun markInventoryChecked(reference: String) {
+                markedChecked = true
+            }
+
+            override fun insertHistory(history: BookingStatusHistoryEntity) {
+                historyInserted = true
+            }
+        }
+
+        val error = runCatching {
+            dao.commit(booking, "double", 1, 2_000L)
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalArgumentException)
+        assertFalse(inserted)
+        assertFalse(reserved)
+        assertFalse(markedChecked)
+        assertFalse(historyInserted)
+    }
+
+    @Test
+    fun `commit reserves canonical room type for equivalent non-canonical arg`() {
+        val booking = BookingEntity(
+            reference = "VA-20261126-00000011",
+            callId = "call-canonical-room",
+            language = "en",
+            checkIn = "2026-12-01",
+            checkOut = "2026-12-03",
+            nights = 2,
+            adults = 2,
+            children = 0,
+            rooms = 1,
+            roomType = "suite",
+            guestName = "Alex Smith",
+            phoneNumber = "+48123456789",
+            specialRequests = "",
+            status = BookingStatus.CONFIRMED.name,
+            createdAt = 1_000L,
+            confirmedAt = 1_000L,
+            updatedAt = 1_000L,
+            extractionConfidence = 0.91f,
+            sttConfidence = 0.88f,
+            inventoryChecked = false,
+        )
+        var inserted = false
+        var reservedRoomType: String? = null
+        var markedChecked = false
+        var historyInserted = false
+        val dao = object : StubBookingDao() {
+            override fun insertBooking(booking: BookingEntity) {
+                inserted = true
+            }
+
+            override fun reserve(roomType: String, rooms: Int, now: Long): Int {
+                reservedRoomType = roomType
+                return if (roomType == "suite") 1 else 0
+            }
+
+            override fun markInventoryChecked(reference: String) {
+                markedChecked = true
+            }
+
+            override fun insertHistory(history: BookingStatusHistoryEntity) {
+                historyInserted = true
+            }
+        }
+
+        dao.commit(booking, "SUITE", 1, 2_000L)
+
+        assertTrue(inserted)
+        assertEquals("suite", reservedRoomType)
+        assertTrue(markedChecked)
+        assertTrue(historyInserted)
+    }
+
+    @Test
+    fun `commit normalizes non-canonical booking room type`() {
+        val booking = BookingEntity(
+            reference = "VA-20261126-00000012",
+            callId = "call-canonical-booking-room",
+            language = "en",
+            checkIn = "2026-12-01",
+            checkOut = "2026-12-03",
+            nights = 2,
+            adults = 2,
+            children = 0,
+            rooms = 1,
+            roomType = "SUITE",
+            guestName = "Alex Smith",
+            phoneNumber = "+48123456789",
+            specialRequests = "",
+            status = BookingStatus.CONFIRMED.name,
+            createdAt = 1_000L,
+            confirmedAt = 1_000L,
+            updatedAt = 1_000L,
+            extractionConfidence = 0.91f,
+            sttConfidence = 0.88f,
+            inventoryChecked = false,
+        )
+        var inserted: BookingEntity? = null
+        var reservedRoomType: String? = null
+        var markedChecked = false
+        val dao = object : StubBookingDao() {
+            override fun insertBooking(booking: BookingEntity) {
+                inserted = booking
+            }
+
+            override fun reserve(roomType: String, rooms: Int, now: Long): Int {
+                reservedRoomType = roomType
+                return if (roomType == "suite") 1 else 0
+            }
+
+            override fun markInventoryChecked(reference: String) {
+                markedChecked = true
+            }
+
+            override fun insertHistory(history: BookingStatusHistoryEntity) = Unit
+        }
+
+        dao.commit(booking, "SUITE", 1, 2_000L)
+
+        assertEquals("suite", inserted?.roomType)
+        assertEquals("suite", reservedRoomType)
+        assertTrue(markedChecked)
+    }
+
+    @Test
+    fun `repository concurrent commits for same call are idempotent`() {
+        val entered = CountDownLatch(2)
+        val release = CountDownLatch(1)
+        val bookings = object : BookingDao() {
+            val items = java.util.concurrent.CopyOnWriteArrayList<BookingEntity>()
+            val refChecks = java.util.concurrent.atomic.AtomicInteger(0)
+
+            @Synchronized
+            override fun commit(booking: BookingEntity, roomType: String, rooms: Int, now: Long) {
+                super.commit(booking, roomType, rooms, now)
+            }
+
+            override fun insertBooking(booking: BookingEntity) { items += booking }
+            override fun insertHistory(history: BookingStatusHistoryEntity) = Unit
+            override fun reserve(roomType: String, rooms: Int, now: Long): Int = 1
+            override fun markInventoryChecked(reference: String) = Unit
+            override fun statusOf(reference: String): String? =
+                items.firstOrNull { it.reference == reference }?.status
+            override fun updateStatus(reference: String, status: String, now: Long) = Unit
+            override fun updateRoomType(reference: String, roomType: String) {
+                val index = items.indexOfFirst { it.reference == reference }
+                if (index >= 0) items[index] = items[index].copy(roomType = roomType)
+            }
+            override fun allBookings(): List<BookingEntity> = items.toList()
+            override fun hasConfirmedBooking(callId: String): Boolean = items.any { it.callId == callId }
+            override fun confirmedReference(callId: String): String? {
+                val ref = items.lastOrNull { it.callId == callId }?.reference
+                if (ref == null && refChecks.incrementAndGet() <= 2) {
+                    entered.countDown()
+                    assertTrue(release.await(5, TimeUnit.SECONDS))
+                }
+                return items.lastOrNull { it.callId == callId }?.reference
+            }
+            override fun allHistory(): List<BookingStatusHistoryEntity> = emptyList()
+            override fun count(): Int = items.size
+            override fun deleteBookings() { items.clear() }
+            override fun deleteHistory() = Unit
+            override fun insertCall(call: CallSessionEntity) = Unit
+            override fun deleteCalls() = Unit
+            override fun insertInventory(item: RoomInventoryEntity) = Unit
+            override fun deleteInventory() = Unit
+        }
+
+        val repository = BookingRepository(
+            bookings,
+            StubCallSessionDao(),
+            FakeRoomInventoryDao(RoomInventoryEntity("double", 20, 0, 0L)),
+        )
+        val session = completedSession(confirmed = true)
+        val results = java.util.concurrent.CopyOnWriteArrayList<CommitResult>()
+        val threads = (1..2).map {
+            kotlin.concurrent.thread { results += repository.commit(session) }
+        }
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        release.countDown()
+        threads.forEach { it.join(5_000) }
+
+        assertEquals(1, bookings.count())
+        assertTrue(results.all { it is CommitResult.Stored })
+    }
+
+    @Test
     fun `finishCall restores durable booking reference after process restart`() {
         val calls = RecordingCallSessionDao()
         val bookings = RecordingBookingDao()
@@ -746,6 +1992,47 @@ class PersistenceTest {
 
         assertNull(coordinator.committedReference)
         assertTrue(coordinator.status != "backup restored")
+        coordinator.shutdown()
+    }
+
+    @Test
+    fun `restore backup does not recommit session after same-call reactivation`() {
+        val restoreStarted = CountDownLatch(1)
+        val allowRestore = CountDownLatch(1)
+        val store = object : FakeStore(
+            results = listOf(CommitResult.Stored("VA-stale")),
+        ) {
+            override fun restoreBackup(text: String, passphrase: String?) {
+                restoreStarted.countDown()
+                assertTrue(allowRestore.await(5, TimeUnit.SECONDS))
+            }
+        }
+        val call = CallInfo("call_1", "+48123456789", "incoming", 1_000L)
+        val staleSession = completedSession(confirmed = true)
+        val coordinator = BookingPersistenceCoordinator(
+            store = store,
+            bookingProvider = { staleSession },
+            callProvider = { call },
+            worker = Executors.newSingleThreadExecutor { Thread(it, "persistence-test") },
+        )
+
+        coordinator.onEvent(VoiceAgentEvent.CallStarted)
+        coordinator.awaitIdle()
+
+        val restoreThread = Thread { coordinator.restoreBackup("VBACKUP1:...", null) }
+        restoreThread.start()
+        assertTrue(restoreStarted.await(5, TimeUnit.SECONDS))
+
+        coordinator.onEvent(VoiceAgentEvent.CallEnded)
+        coordinator.onEvent(VoiceAgentEvent.CallStarted) // same call id, new activation generation
+
+        allowRestore.countDown()
+        restoreThread.join(5_000)
+        coordinator.awaitIdle()
+
+        // CallEnded may save the confirmed booking; restore must not add an extra commit.
+        assertEquals(1, store.commitCalls)
+        assertNull(coordinator.committedReferenceForCall("call_1"))
         coordinator.shutdown()
     }
 
@@ -901,7 +2188,9 @@ class PersistenceTest {
         releaseGate.countDown()
         coordinator.awaitIdle()
 
-        assertEquals(0, store.commitCalls)
+        // CallEnded must still save the confirmed booking; stale ResponseGenerated must not persist.
+        assertEquals(1, store.commitCalls)
+        assertTrue(store.lastCommitResult is CommitResult.Stored)
         assertEquals(0, store.updatedCalls)
         assertNull(coordinator.committedReferenceForCall("call_1"))
         assertEquals(startedCalls + 1, store.startedCalls)
@@ -1108,6 +2397,7 @@ class PersistenceTest {
         override fun markInventoryChecked(reference: String) = Unit
         override fun statusOf(reference: String): String? = null
         override fun updateStatus(reference: String, status: String, now: Long) = Unit
+        override fun updateRoomType(reference: String, roomType: String) = Unit
         override fun allBookings(): List<BookingEntity> = emptyList()
         override fun hasConfirmedBooking(callId: String): Boolean = false
         override fun confirmedReference(callId: String): String? = null
@@ -1154,16 +2444,24 @@ class PersistenceTest {
 
     private class RecordingBookingDao(private val reserveResult: Int = 0) : BookingDao() {
         private val bookings = mutableListOf<BookingEntity>()
+        var reserves = 0
 
         override fun insertBooking(booking: BookingEntity) {
             bookings += booking
         }
 
         override fun insertHistory(history: BookingStatusHistoryEntity) = Unit
-        override fun reserve(roomType: String, rooms: Int, now: Long): Int = reserveResult
+        override fun reserve(roomType: String, rooms: Int, now: Long): Int {
+            reserves++
+            return reserveResult
+        }
         override fun markInventoryChecked(reference: String) = Unit
         override fun statusOf(reference: String): String? = bookings.firstOrNull { it.reference == reference }?.status
         override fun updateStatus(reference: String, status: String, now: Long) = Unit
+        override fun updateRoomType(reference: String, roomType: String) {
+            val index = bookings.indexOfFirst { it.reference == reference }
+            if (index >= 0) bookings[index] = bookings[index].copy(roomType = roomType)
+        }
         override fun allBookings(): List<BookingEntity> = bookings.toList()
         override fun hasConfirmedBooking(callId: String): Boolean = bookings.any { it.callId == callId }
         override fun confirmedReference(callId: String): String? =
@@ -1176,5 +2474,56 @@ class PersistenceTest {
         override fun deleteCalls() = Unit
         override fun insertInventory(item: RoomInventoryEntity) = Unit
         override fun deleteInventory() = Unit
+    }
+
+    @Test
+    fun `commit rejects nights mismatch`() {
+        val bookings = RecordingBookingDao(reserveResult = 1)
+        val repository = BookingRepository(
+            bookings = bookings,
+            calls = StubCallSessionDao(),
+            inventory = FakeRoomInventoryDao(RoomInventoryEntity("double", 20, 0, 0L)),
+        )
+        val valid = completedSession(confirmed = true)
+        assertTrue(repository.commit(valid.copy(nights = 5)) is CommitResult.Rejected)
+        assertEquals(0, bookings.count())
+        assertTrue(repository.commit(valid) is CommitResult.Stored)
+    }
+
+    @Test
+    fun `commit rejects invalid confirmed identity`() {
+        val bookings = RecordingBookingDao(reserveResult = 1)
+        val repository = BookingRepository(
+            bookings = bookings,
+            calls = StubCallSessionDao(),
+            inventory = FakeRoomInventoryDao(RoomInventoryEntity("double", 20, 0, 0L)),
+        )
+        val valid = completedSession(confirmed = true)
+        assertTrue(
+            repository.commit(valid.copy(guestName = "", phoneNumber = "12345")) is CommitResult.Rejected,
+        )
+        assertEquals(0, bookings.count())
+        assertTrue(repository.commit(valid) is CommitResult.Stored)
+    }
+
+    @Test
+    fun `backup decode rejects invalid confirmed bookings`() {
+        val inventory = listOf(RoomInventoryRecord("double", 2, 1, 1L))
+        listOf(
+            sampleBooking().copy(nights = 5),
+            sampleBooking().copy(guestName = "", phoneNumber = "12345"),
+        ).forEach { invalid ->
+            val encoded = BookingBackupCodec.encode(
+                PersistenceSnapshot(bookings = listOf(invalid), inventory = inventory),
+            )
+            assertTrue(
+                runCatching { BookingBackupCodec.decode(encoded) }
+                    .exceptionOrNull() is IllegalArgumentException,
+            )
+        }
+        val valid = BookingBackupCodec.encode(
+            PersistenceSnapshot(bookings = listOf(sampleBooking()), inventory = inventory),
+        )
+        assertEquals(1, BookingBackupCodec.decode(valid).bookings.size)
     }
 }

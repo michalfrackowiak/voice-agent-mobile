@@ -252,8 +252,9 @@ private fun InventoryScreen(viewModel: AdminViewModel, snapshot: PersistenceSnap
         OutlinedTextField(newCapacity, { newCapacity = it.filter(Char::isDigit) }, label = { Text("Capacity") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Spacer8()
         Button(onClick = {
-            viewModel.addRoomType(newType, newCapacity.toIntOrNull() ?: 0)
-            newType = ""
+            viewModel.addRoomType(newType, newCapacity.toIntOrNull() ?: 0) { success ->
+                newType = newRoomTypeAfterAttempt(newType, success)
+            }
         }) { Text("Add room type") }
     }
 }

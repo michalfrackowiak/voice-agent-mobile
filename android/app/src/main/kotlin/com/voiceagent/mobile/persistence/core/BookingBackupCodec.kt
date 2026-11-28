@@ -1,5 +1,6 @@
 package com.voiceagent.mobile.persistence.core
 
+import com.voiceagent.mobile.parser.PhoneRules
 import com.voiceagent.mobile.persistence.BookingRecord
 import com.voiceagent.mobile.persistence.BookingStatus
 import com.voiceagent.mobile.persistence.BookingStatusChange
@@ -8,6 +9,8 @@ import com.voiceagent.mobile.persistence.PersistenceSnapshot
 import com.voiceagent.mobile.persistence.RoomInventoryRecord
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -55,6 +58,38 @@ object BookingBackupCodec {
                 "R" -> inventory += decodeInventory(parts)
                 "H" -> history += decodeHistory(parts)
                 else -> error("unknown backup record: ${parts[0]}")
+            }
+        }
+        val bookingCallIds = bookings.mapNotNull { it.callId?.takeIf(String::isNotBlank) }
+        require(bookingCallIds.size == bookingCallIds.toSet().size) {
+            "duplicate booking callId in backup"
+        }
+        val bookingReferences = bookings.map { it.reference }
+        require(bookingReferences.size == bookingReferences.toSet().size) {
+            "duplicate booking reference in backup"
+        }
+        val roomTypes = inventory.map { RoomInventoryAllocator.effectiveType(it.roomType) }
+        require(roomTypes.size == roomTypes.toSet().size) {
+            "duplicate inventory room type in backup"
+        }
+        val callIds = calls.map { it.callId }
+        require(callIds.size == callIds.toSet().size) {
+            "duplicate call callId in backup"
+        }
+        val expectedReserved = mutableMapOf<String, Int>()
+        for (booking in bookings) {
+            if (!booking.inventoryChecked) continue
+            val type = RoomInventoryAllocator.effectiveType(booking.roomType)
+            expectedReserved[type] = (expectedReserved[type] ?: 0) + booking.rooms
+        }
+        val inventoryTypes = inventory.map { RoomInventoryAllocator.effectiveType(it.roomType) }.toSet()
+        require(expectedReserved.keys.all { it in inventoryTypes }) {
+            "inventory checked booking references missing room type"
+        }
+        for (record in inventory) {
+            val type = RoomInventoryAllocator.effectiveType(record.roomType)
+            require(record.reserved == (expectedReserved[type] ?: 0)) {
+                "inventory reserved mismatch for $type"
             }
         }
         return PersistenceSnapshot(bookings, calls, inventory, history)
@@ -164,27 +199,89 @@ object BookingBackupCodec {
 
     private fun decodeBooking(p: List<String>): BookingRecord {
         require(p.size == 21) { "invalid booking backup record" }
+        val reference = dec(p[1])!!
+        val language = dec(p[3])!!
+        val checkIn = dec(p[4])!!
+        val checkOut = dec(p[5])!!
+        val roomType = dec(p[10])!!
+        require(reference.isNotBlank()) { "invalid booking reference in backup" }
+        require(language.isNotBlank()) { "invalid booking language in backup" }
+        require(checkIn.isNotBlank()) { "invalid booking check-in in backup" }
+        require(checkOut.isNotBlank()) { "invalid booking check-out in backup" }
+        require(roomType.isNotBlank()) { "invalid booking room type in backup" }
+        val checkInDate = runCatching { LocalDate.parse(checkIn) }
+            .getOrElse { throw IllegalArgumentException("invalid booking dates in backup", it) }
+        val checkOutDate = runCatching { LocalDate.parse(checkOut) }
+            .getOrElse { throw IllegalArgumentException("invalid booking dates in backup", it) }
+        require(checkOutDate.isAfter(checkInDate)) { "invalid booking dates in backup" }
+        val status = BookingStatus.valueOf(dec(p[14])!!)
+        val confirmedAt = decLong(p[16])
+        require(status != BookingStatus.CONFIRMED || confirmedAt != null) {
+            "confirmed booking has no confirmation time"
+        }
+        require(
+            confirmedAt == null ||
+                status == BookingStatus.CONFIRMED ||
+                status == BookingStatus.CANCELLED,
+        ) { "non-confirmed booking has confirmation time" }
+        val inventoryChecked = p[20].toBoolean()
+        require(status != BookingStatus.CONFIRMED || inventoryChecked) {
+            "confirmed booking missing inventory check"
+        }
+        require(
+            !inventoryChecked ||
+                status == BookingStatus.CONFIRMED ||
+                status == BookingStatus.CANCELLED,
+        ) { "inventory checked inconsistent with booking status" }
+        require(!inventoryChecked || confirmedAt != null) {
+            "inventory checked booking has no confirmation time"
+        }
+        require(confirmedAt == null || inventoryChecked) {
+            "booking has confirmation time without inventory check"
+        }
+        val nights = p[6].toInt()
+        val adults = p[7].toInt()
+        val children = p[8].toInt()
+        val rooms = p[9].toInt()
+        require(nights >= 1) { "invalid booking nights in backup" }
+        require(adults in 1..10) { "invalid booking adults in backup" }
+        require(children in 0..10) { "invalid booking children in backup" }
+        require(rooms in 1..10) { "invalid booking rooms in backup" }
+        if (status == BookingStatus.CONFIRMED) {
+            require(nights == ChronoUnit.DAYS.between(checkInDate, checkOutDate).toInt()) {
+                "confirmed booking nights disagree with dates"
+            }
+            val name = dec(p[11])
+            val phone = dec(p[12])
+            require(!name.isNullOrBlank() && !phone.isNullOrBlank() && PhoneRules.isValid(phone)) {
+                "confirmed booking has invalid guest identity"
+            }
+        }
+        val callId = dec(p[2])
+        require(callId == null || callId.isNotBlank()) { "invalid booking callId in backup" }
         return BookingRecord(
-            reference = dec(p[1])!!,
-            callId = dec(p[2]),
-            language = dec(p[3])!!,
-            checkIn = dec(p[4])!!,
-            checkOut = dec(p[5])!!,
-            nights = p[6].toInt(),
-            adults = p[7].toInt(),
-            children = p[8].toInt(),
-            rooms = p[9].toInt(),
-            roomType = dec(p[10])!!,
+            reference = reference,
+            callId = callId,
+            language = language,
+            checkIn = checkIn,
+            checkOut = checkOut,
+            nights = nights,
+            adults = adults,
+            children = children,
+            rooms = rooms,
+            roomType = roomType,
             guestName = dec(p[11]),
             phoneNumber = dec(p[12]),
             specialRequests = decList(p[13]),
-            status = BookingStatus.valueOf(dec(p[14])!!),
+            status = status,
             createdAt = p[15].toLong(),
-            confirmedAt = decLong(p[16]),
+            confirmedAt = confirmedAt,
             updatedAt = p[17].toLong(),
-            extractionConfidence = Float.fromBits(p[18].toInt()),
+            extractionConfidence = Float.fromBits(p[18].toInt()).also {
+                require(it.isFinite() && it in 0f..1f) { "invalid booking confidence in backup" }
+            },
             sttConfidence = decFloat(p[19]),
-            inventoryChecked = p[20].toBoolean(),
+            inventoryChecked = inventoryChecked,
         )
     }
 
@@ -204,16 +301,22 @@ object BookingBackupCodec {
 
     private fun decodeCall(p: List<String>): CallSessionRecord {
         require(p.size == 11) { "invalid call backup record" }
+        val callId = dec(p[1])!!
+        val direction = dec(p[3])!!
+        require(callId.isNotBlank()) { "invalid call backup record" }
+        require(direction.isNotBlank()) { "invalid call backup record" }
+        val transcriptCount = p[9].toInt()
+        require(transcriptCount >= 0) { "invalid call backup record" }
         return CallSessionRecord(
-            callId = dec(p[1])!!,
+            callId = callId,
             phoneNumber = dec(p[2]),
-            direction = dec(p[3])!!,
+            direction = direction,
             startedAt = p[4].toLong(),
             endedAt = decLong(p[5]),
             language = dec(p[6]),
             finalState = dec(p[7]),
             bookingReference = dec(p[8]),
-            transcriptCount = p[9].toInt(),
+            transcriptCount = transcriptCount,
             lastEvent = dec(p[10]),
         )
     }
@@ -245,8 +348,10 @@ object BookingBackupCodec {
 
     private fun decodeHistory(p: List<String>): BookingStatusChange {
         require(p.size == 6) { "invalid history backup record" }
+        val bookingReference = dec(p[1])!!
+        require(bookingReference.isNotBlank()) { "invalid history backup record" }
         return BookingStatusChange(
-            bookingReference = dec(p[1])!!,
+            bookingReference = bookingReference,
             fromStatus = dec(p[2])?.let(BookingStatus::valueOf),
             toStatus = BookingStatus.valueOf(dec(p[3])!!),
             reason = dec(p[4]),
@@ -280,5 +385,10 @@ object BookingBackupCodec {
 
     private fun encFloat(value: Float?): String = value?.toBits()?.toString() ?: "N"
 
-    private fun decFloat(token: String): Float? = if (token == "N") null else Float.fromBits(token.toInt())
+    private fun decFloat(token: String): Float? = when (token) {
+        "N" -> null
+        else -> Float.fromBits(token.toInt()).also {
+            require(it.isFinite() && it in 0f..1f) { "invalid backup float" }
+        }
+    }
 }

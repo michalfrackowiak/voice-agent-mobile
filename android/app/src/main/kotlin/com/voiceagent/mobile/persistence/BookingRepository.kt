@@ -3,11 +3,13 @@ package com.voiceagent.mobile.persistence
 import android.database.sqlite.SQLiteConstraintException
 import com.voiceagent.mobile.conversation.BookingSession
 import com.voiceagent.mobile.conversation.BookingState
+import com.voiceagent.mobile.parser.PhoneRules
 import com.voiceagent.mobile.persistence.core.BookingBackupCodec
 import com.voiceagent.mobile.persistence.core.BookingCsvExporter
 import com.voiceagent.mobile.persistence.core.BookingReferenceGenerator
 import com.voiceagent.mobile.persistence.core.InsufficientCapacityException
 import com.voiceagent.mobile.persistence.core.RoomInventoryAllocator
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
 
 /** Room-backed implementation. All methods are synchronous and must be called off the main thread. */
@@ -74,10 +76,37 @@ class BookingRepository(
         if (session.state != BookingState.COMPLETED || !session.confirmed) {
             return CommitResult.Rejected("booking is not explicitly completed and confirmed")
         }
-        val callId = session.callId
+        val callId = session.callId?.takeIf { it.isNotBlank() }
             ?: return CommitResult.Rejected("booking has no call id")
+        bookings.confirmedReference(callId)?.let { existing ->
+            referencesByCall[callId] = existing
+            runCatching { calls.setBookingReference(callId, existing) }
+            return CommitResult.Stored(existing)
+        }
         val roomType = RoomInventoryAllocator.effectiveType(session.roomType)
         val rooms = session.rooms ?: 1
+        val nights = session.nights ?: 0
+        val adults = session.adults ?: 0
+        val children = session.children ?: 0
+        if (nights < 1 || adults !in 1..10 || children !in 0..10 || rooms !in 1..10) {
+            return CommitResult.Rejected("booking has invalid counts")
+        }
+        // The mapper requires dates, so reject missing or invalid-order dates here instead of
+        // persisting a zero-length stay or throwing at the durability boundary.
+        val checkIn = session.checkIn
+        val checkOut = session.checkOut
+        if (checkIn == null || checkOut == null || !checkOut.isAfter(checkIn)) {
+            return CommitResult.Rejected("booking has invalid dates")
+        }
+        val actualNights = ChronoUnit.DAYS.between(checkIn, checkOut).toInt()
+        if (actualNights < 1 || (session.nights != null && session.nights != actualNights)) {
+            return CommitResult.Rejected("booking nights disagree with dates")
+        }
+        val guestName = session.guestName
+        val phoneNumber = session.phoneNumber
+        if (guestName.isNullOrBlank() || phoneNumber.isNullOrBlank() || !PhoneRules.isValid(phoneNumber)) {
+            return CommitResult.Rejected("booking has invalid guest identity")
+        }
 
         for (attempt in 0 until MAX_REFERENCE_ATTEMPTS) {
             val reference = generator.next()
@@ -85,6 +114,10 @@ class BookingRepository(
             val entity = session.toBookingEntity(reference, BookingStatus.CONFIRMED, now)
             try {
                 bookings.commit(entity, roomType, rooms, now)
+            } catch (e: AlreadyCommittedException) {
+                referencesByCall[callId] = e.reference
+                runCatching { calls.setBookingReference(callId, e.reference) }
+                return CommitResult.Stored(e.reference)
             } catch (e: SQLiteConstraintException) {
                 if (attempt == MAX_REFERENCE_ATTEMPTS - 1) {
                     return CommitResult.Failed("could not allocate a unique booking reference")
@@ -114,6 +147,8 @@ class BookingRepository(
         StatusChangeResult.Rejected(e.message ?: "booking not found")
     } catch (e: IllegalStatusTransitionException) {
         StatusChangeResult.Rejected(e.message ?: "status transition not allowed")
+    } catch (e: InsufficientCapacityException) {
+        StatusChangeResult.Rejected(e.message ?: "insufficient room capacity")
     } catch (e: Exception) {
         StatusChangeResult.Failed(e.message ?: e.javaClass.simpleName)
     }

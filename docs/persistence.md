@@ -36,8 +36,9 @@ A booking is written only when all of these are true:
 4. `BookingStore.hasCommittedCall(callId) == false` (also checked when a call is recovered)
 
 `BookingPersistenceCoordinator` listens to the local event bus and performs every database operation
-on a private worker thread. It attempts a commit at most once per call, so repeated final prompts do
-not create duplicate bookings. The commit itself is one Room transaction:
+on a private worker thread. It performs at most one successful commit per call: transient failures
+remain retryable, while `Stored`/`Rejected` latches prevent duplicate bookings from repeated final
+prompts. The commit itself is one Room transaction:
 
 - insert the booking with a generated reference,
 - atomically increment `room_inventory.reserved` only if `capacity - reserved >= rooms`,

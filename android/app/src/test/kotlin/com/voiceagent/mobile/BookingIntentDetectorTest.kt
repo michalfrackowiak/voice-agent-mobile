@@ -1,11 +1,35 @@
 package com.voiceagent.mobile
 
+import com.voiceagent.mobile.parser.BookingIntent
 import com.voiceagent.mobile.parser.BookingIntentDetector
 import com.voiceagent.mobile.parser.ConfirmationAnswer
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class BookingIntentDetectorTest {
+    @Test
+    fun `room availability questions are booking intents not information requests`() {
+        assertEquals(
+            BookingIntent.NEW_BOOKING,
+            BookingIntentDetector.intent("do you have a room for two nights"),
+        )
+        assertEquals(
+            BookingIntent.NEW_BOOKING,
+            BookingIntentDetector.intent("czy macie pokoj na 2 noce"),
+        )
+        assertEquals(
+            BookingIntent.NEW_BOOKING,
+            BookingIntentDetector.intent("do you have a double room for 2 nights"),
+        )
+        assertEquals(
+            BookingIntent.NEW_BOOKING,
+            BookingIntentDetector.intent("czy macie dwuosobowy pokoj na 2 noce"),
+        )
+        // Genuine information requests must still be recognized.
+        assertEquals(BookingIntent.INFORMATION, BookingIntentDetector.intent("do you have parking"))
+        assertEquals(BookingIntent.INFORMATION, BookingIntentDetector.intent("what time is check in"))
+    }
+
     @Test
     fun `negated confirmations are not treated as ambiguous`() {
         assertEquals(ConfirmationAnswer.NO, BookingIntentDetector.confirmation("not correct"))
@@ -38,6 +62,14 @@ class BookingIntentDetectorTest {
     }
 
     @Test
+    fun `other contracted negations remain refusals`() {
+        assertEquals(ConfirmationAnswer.NO, BookingIntentDetector.confirmation("i wouldn t confirm"))
+        assertEquals(ConfirmationAnswer.NO, BookingIntentDetector.confirmation("that isn t correct"))
+        assertEquals(ConfirmationAnswer.NO, BookingIntentDetector.confirmation("i couldn t confirm"))
+        assertEquals(ConfirmationAnswer.NO, BookingIntentDetector.confirmation("i didn t say yes"))
+    }
+
+    @Test
     fun `affirmatives with non negation fillers remain confirmations`() {
         assertEquals(ConfirmationAnswer.YES, BookingIntentDetector.confirmation("yes, we can confirm"))
         assertEquals(ConfirmationAnswer.YES, BookingIntentDetector.confirmation("yes, i do confirm"))
@@ -55,5 +87,13 @@ class BookingIntentDetectorTest {
         assertEquals(ConfirmationAnswer.NO, BookingIntentDetector.confirmation("no but i want to change the dates"))
         assertEquals(ConfirmationAnswer.NO, BookingIntentDetector.confirmation("nie ale zmien daty"))
         assertEquals(ConfirmationAnswer.NO, BookingIntentDetector.confirmation("actually no"))
+    }
+
+    @Test
+    fun `polish dobrze is a confirmation`() {
+        assertEquals(
+            ConfirmationAnswer.YES,
+            BookingIntentDetector.confirmation("dobrze"),
+        )
     }
 }

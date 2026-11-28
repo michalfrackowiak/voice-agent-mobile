@@ -54,7 +54,7 @@ class Phase7HardeningTest {
     fun `call recovery snapshot round trips a confirmed session`() {
         val session = BookingSession(
             language = "pl",
-            state = BookingState.CONFIRMATION,
+            state = BookingState.COMPLETED,
             callId = "call-1",
             checkIn = LocalDate.of(2026, 12, 1),
             checkOut = LocalDate.of(2026, 12, 4),
@@ -116,6 +116,7 @@ class Phase7HardeningTest {
                     inventoryChecked = true,
                 ),
             ),
+            inventory = listOf(RoomInventoryRecord("double", 2, 1, 100L)),
         )
         val encrypted = BookingBackupCodec.encodeSecure(snapshot, "correct horse")
         assertTrue(encrypted.startsWith("VBACKUP2\n"))

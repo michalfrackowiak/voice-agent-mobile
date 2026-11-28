@@ -2,6 +2,7 @@ package com.voiceagent.mobile
 
 import com.voiceagent.mobile.admin.clearedSecurityFields
 import com.voiceagent.mobile.admin.markModelRemoved
+import com.voiceagent.mobile.admin.newRoomTypeAfterAttempt
 import com.voiceagent.mobile.admin.restoreFieldsAfterAttempt
 import com.voiceagent.mobile.admin.security.AdminGuard
 import com.voiceagent.mobile.admin.security.PinAttemptPolicy
@@ -56,6 +57,38 @@ class AdminPanelTest {
     }
 
     @Test
+    fun `out-of-range persisted pin state resets to clean`() {
+        assertEquals(PinAttemptPolicy.State(), PinAttemptPolicy.normalize(PinAttemptPolicy.State(-1, 0L), 1_000L))
+        assertEquals(PinAttemptPolicy.State(), PinAttemptPolicy.normalize(PinAttemptPolicy.State(PinAttemptPolicy.MAX_FAILURES + 1, 0L), 1_000L))
+        assertEquals(PinAttemptPolicy.State(), PinAttemptPolicy.normalize(PinAttemptPolicy.State(0, -1L), 1_000L))
+    }
+
+    @Test
+    fun `impossible pin lockout pair resets to clean`() {
+        val now = 1_000L
+        val corrupt = PinAttemptPolicy.State(
+            PinAttemptPolicy.MAX_FAILURES - 1,
+            now + PinAttemptPolicy.LOCKOUT_MS,
+        )
+
+        assertEquals(PinAttemptPolicy.State(), PinAttemptPolicy.normalize(corrupt, now))
+        assertFalse(PinAttemptPolicy.isLocked(corrupt, now))
+        assertEquals(0L, PinAttemptPolicy.remainingMs(corrupt, now))
+        assertEquals(PinAttemptPolicy.State(1), PinAttemptPolicy.recordFailure(corrupt, now))
+    }
+
+    @Test
+    fun `max failures without lockout resets to clean`() {
+        val now = 1_000L
+        val corrupt = PinAttemptPolicy.State(PinAttemptPolicy.MAX_FAILURES, 0L)
+
+        assertEquals(PinAttemptPolicy.State(), PinAttemptPolicy.normalize(corrupt, now))
+        assertFalse(PinAttemptPolicy.isLocked(corrupt, now))
+        assertEquals(0L, PinAttemptPolicy.remainingMs(corrupt, now))
+        assertEquals(PinAttemptPolicy.State(1), PinAttemptPolicy.recordFailure(corrupt, now))
+    }
+
+    @Test
     fun `restore form keeps fields on failure and clears them on success`() {
         val backup = "VBACKUP2:abc123"
         val passphrase = "typo-pass"
@@ -67,6 +100,12 @@ class AdminPanelTest {
         val succeeded = restoreFieldsAfterAttempt(backup, passphrase, true)
         assertEquals("", succeeded.first)
         assertEquals("", succeeded.second)
+    }
+
+    @Test
+    fun `inventory form keeps a rejected room type and clears an added one`() {
+        assertEquals("suite", newRoomTypeAfterAttempt("suite", false))
+        assertEquals("", newRoomTypeAfterAttempt("deluxe", true))
     }
 
     @Test

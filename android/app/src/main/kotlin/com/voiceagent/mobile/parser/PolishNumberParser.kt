@@ -7,9 +7,9 @@ class PolishNumberParser : MapNumberParser() {
     private fun buildValues(): Map<String, Int> = buildMap {
         val units = mapOf(
             1 to listOf("jeden", "jedna", "jedno", "jednego", "jednej", "jednym"),
-            2 to listOf("dwa", "dwie", "dwoch", "dwoje", "dwoma", "dwu", "dwojga"),
-            3 to listOf("trzy", "trzech", "troje", "trzema"),
-            4 to listOf("cztery", "czterech", "czworo", "czterema"),
+            2 to listOf("dwa", "dwie", "dwoch", "dwoje", "dwoma", "dwu", "dwojga", "dwojgiem"),
+            3 to listOf("trzy", "trzech", "troje", "trzema", "trojga", "trojgiem"),
+            4 to listOf("cztery", "czterech", "czworo", "czterema", "czworga", "czworgiem"),
             5 to listOf("piec", "pieciu", "piecioro", "pieciorga"),
             6 to listOf("szesc", "szesciu", "szescioro"),
             7 to listOf("siedem", "siedmiu", "siedmioro"),
@@ -19,7 +19,7 @@ class PolishNumberParser : MapNumberParser() {
         val teens = mapOf(
             10 to listOf("dziesiec", "dziesieciu"),
             11 to listOf("jedenascie", "jedenastu"),
-            12 to listOf("dwanascie", "dwanastu"),
+            12 to listOf("dwanascie", "dwunastu"),
             13 to listOf("trzynascie", "trzynastu"),
             14 to listOf("czternascie", "czternastu"),
             15 to listOf("pietnascie", "pietnastu"),

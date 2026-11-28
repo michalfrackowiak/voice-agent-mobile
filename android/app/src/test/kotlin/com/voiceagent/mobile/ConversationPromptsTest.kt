@@ -62,6 +62,20 @@ class ConversationPromptsTest {
     }
 
     @Test
+    fun `nights mismatch prompt localizes the night count`() {
+        val one = ValidationIssue(ValidationCode.NIGHTS_MISMATCH, "1")
+        assertTrue(ConversationPrompts.issue("pl", one).contains("1 noc."))
+        assertTrue(ConversationPrompts.issue("en", one).contains("1 night."))
+
+        val two = ValidationIssue(ValidationCode.NIGHTS_MISMATCH, "2")
+        assertTrue(ConversationPrompts.issue("pl", two).contains("2 noce."))
+        assertTrue(ConversationPrompts.issue("en", two).contains("2 nights."))
+
+        val five = ValidationIssue(ValidationCode.NIGHTS_MISMATCH, "5")
+        assertTrue(ConversationPrompts.issue("pl", five).contains("5 nocy."))
+    }
+
+    @Test
     fun `minimum stay prompt is grammatical in Polish`() {
         assertTrue(
             ConversationPrompts.issue("pl", ValidationIssue(ValidationCode.INVALID_NIGHTS))

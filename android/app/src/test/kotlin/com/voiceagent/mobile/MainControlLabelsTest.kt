@@ -34,6 +34,26 @@ class MainControlLabelsTest {
     }
 
     @Test
+    fun `model button label follows install state but keeps download progress`() {
+        val installedText = "Install STT model (installed)"
+        val missingText = "Install STT model"
+        val downloadingText = "Downloading pl model…"
+
+        assertEquals(
+            downloadingText,
+            refreshedModelLabel(true, downloadingText, false, installedText, missingText),
+        )
+        assertEquals(
+            installedText,
+            refreshedModelLabel(false, missingText, true, installedText, missingText),
+        )
+        assertEquals(
+            missingText,
+            refreshedModelLabel(false, installedText, false, installedText, missingText),
+        )
+    }
+
+    @Test
     fun `resuming adopts an admin-changed endpoint but keeps an unsaved local edit`() {
         assertEquals(
             "http://10.0.0.9:8080",

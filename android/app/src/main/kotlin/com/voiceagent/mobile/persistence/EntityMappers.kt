@@ -113,7 +113,7 @@ fun BookingRecord.toEntity(): BookingEntity = BookingEntity(
     adults = adults,
     children = children,
     rooms = rooms,
-    roomType = roomType,
+    roomType = RoomInventoryAllocator.effectiveType(roomType),
     guestName = guestName,
     phoneNumber = phoneNumber,
     specialRequests = encodeList(specialRequests),
@@ -140,7 +140,9 @@ fun CallSessionRecord.toEntity(): CallSessionEntity = CallSessionEntity(
 )
 
 fun RoomInventoryRecord.toEntity(): RoomInventoryEntity = RoomInventoryEntity(
-    roomType = roomType,
+    // Restored backups may carry non-canonical keys. Normalize at the write boundary so the
+    // stored row matches what admin edits target via RoomInventoryAllocator.effectiveType().
+    roomType = RoomInventoryAllocator.effectiveType(roomType),
     capacity = capacity,
     reserved = reserved,
     updatedAt = updatedAt,

@@ -49,61 +49,79 @@ class BookingPersistenceCoordinator(
      * Recomputes coordinator state from the restored database.
      */
     fun restoreBackup(text: String, passphrase: String?) {
+        // Capture the activation identity before queueing: Telecom can end and restart the same
+        // callId while this synchronous restore waits on the worker.
+        val restoreCallId = activeCallId
+        val restoreGeneration = activeActivationGeneration
         worker.submit(Callable {
             store.restoreBackup(text, passphrase)
-            val callId = activeCallId
-            val activeSession = callId?.let { id -> bookingProvider()?.takeIf { it.callId == id } }
-            if (callId != null) {
-                callProvider()?.takeIf { it.callId == callId }?.let { store.startCall(it) }
-                activeSession?.let { store.updateCall(callId, it, "backup restored") }
+
+            fun isCurrentActivation(): Boolean =
+                activeCallId == restoreCallId && activeActivationGeneration == restoreGeneration
+
+            fun readBookingCount(): Int = store.bookingCount()
+
+            if (!isCurrentActivation()) {
+                storedBookingCount = readBookingCount()
+                return@Callable
             }
-            val needsRecommit = callId != null && activeSession != null &&
+            val activeSession = restoreCallId?.let { id ->
+                bookingProvider()?.takeIf { it.callId == id }
+            }
+            if (!isCurrentActivation()) {
+                storedBookingCount = readBookingCount()
+                return@Callable
+            }
+            restoreCallId?.let { id ->
+                callProvider()?.takeIf { it.callId == id }?.let { call ->
+                    if (isCurrentActivation()) store.startCall(call)
+                }
+                activeSession?.let { session ->
+                    if (isCurrentActivation()) store.updateCall(id, session, "backup restored")
+                }
+            }
+            if (!isCurrentActivation()) {
+                storedBookingCount = readBookingCount()
+                return@Callable
+            }
+
+            val needsRecommit = restoreCallId != null && activeSession != null &&
                 activeSession.state == BookingState.COMPLETED && activeSession.confirmed &&
-                !store.hasCommittedCall(callId)
+                !store.hasCommittedCall(restoreCallId)
             var commitResult: CommitResult? = null
-            if (needsRecommit) {
+            if (needsRecommit && isCurrentActivation()) {
                 commitResult = store.commit(activeSession!!)
             }
-            val refreshedCount = store.bookingCount()
-            val committedNow = callId != null && store.hasCommittedCall(callId)
-            val restoredReference = callId?.let { store.committedReference(it) }
-            if (activeCallId != callId) {
+            val refreshedCount = readBookingCount()
+            val committedNow = restoreCallId != null && store.hasCommittedCall(restoreCallId)
+            val restoredReference = restoreCallId?.let { store.committedReference(it) }
+            if (!isCurrentActivation()) {
                 storedBookingCount = refreshedCount
                 return@Callable
             }
             storedBookingCount = refreshedCount
-            fun isCurrentCall() = activeCallId == null || activeCallId == callId
-            if (!isCurrentCall()) return@Callable
-            if (commitResult != null) {
-                when (commitResult) {
-                    is CommitResult.Stored -> {
-                        if (isCurrentCall()) {
-                            terminalCommitCallId = callId
-                            committedReference = commitResult.reference
-                            status = "booking ${commitResult.reference} stored"
-                            lastError = null
-                        }
-                    }
-                    is CommitResult.Rejected -> {
-                        if (isCurrentCall()) {
-                            terminalCommitCallId = callId
-                            committedReference = restoredReference
-                            lastError = commitResult.reason
-                            status = "booking rejected: ${commitResult.reason}"
-                        }
-                    }
-                    is CommitResult.Failed -> {
-                        if (isCurrentCall()) {
-                            terminalCommitCallId = if (committedNow) callId else null
-                            committedReference = restoredReference
-                            lastError = commitResult.reason
-                            status = "booking not stored: ${commitResult.reason}"
-                        }
-                    }
+
+            when (commitResult) {
+                is CommitResult.Stored -> {
+                    terminalCommitCallId = restoreCallId
+                    committedReference = commitResult.reference
+                    status = "booking ${commitResult.reference} stored"
+                    lastError = null
                 }
-            } else {
-                if (isCurrentCall()) {
-                    terminalCommitCallId = if (committedNow) callId else null
+                is CommitResult.Rejected -> {
+                    terminalCommitCallId = restoreCallId
+                    committedReference = restoredReference
+                    lastError = commitResult.reason
+                    status = "booking rejected: ${commitResult.reason}"
+                }
+                is CommitResult.Failed -> {
+                    terminalCommitCallId = if (committedNow) restoreCallId else null
+                    committedReference = restoredReference
+                    lastError = commitResult.reason
+                    status = "booking not stored: ${commitResult.reason}"
+                }
+                null -> {
+                    terminalCommitCallId = if (committedNow) restoreCallId else null
                     committedReference = restoredReference
                     lastError = null
                     status = "backup restored"
@@ -207,8 +225,19 @@ class BookingPersistenceCoordinator(
                 }
                 val generation = activeActivationGeneration
                 activeCallId = null
-                enqueue(callId, generation) {
-                    if (activeCallId == callId) return@enqueue // same call reactivated; stale end
+                enqueue(callId) {
+                    if (activeCallId == callId) {
+                        // Same callId reactivated: row belongs to the new activation. Do not finish it,
+                        // but never drop an explicitly confirmed booking from the old activation.
+                        if (retrySession != null && !store.hasCommittedCall(callId)) {
+                            runCatching { store.commit(retrySession) }.onSuccess { result ->
+                                if (result is CommitResult.Stored) {
+                                    storedBookingCount = store.bookingCount()
+                                }
+                            }
+                        }
+                        return@enqueue
+                    }
                     // A caller may hang up immediately after a transient commit failure; this is
                     // the last chance to store an explicitly confirmed booking.
                     if (retrySession != null) {

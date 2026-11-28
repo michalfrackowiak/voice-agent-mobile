@@ -112,11 +112,17 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         refresh()
     }
 
-    fun addRoomType(roomType: String, capacity: Int) = viewModelScope.launch(Dispatchers.IO) {
+    fun addRoomType(
+        roomType: String,
+        capacity: Int,
+        onComplete: (Boolean) -> Unit = {},
+    ) = viewModelScope.launch(Dispatchers.IO) {
         val type = RoomInventoryAllocator.effectiveType(roomType)
         val ok = store.addRoomType(type, capacity)
         _message.value = if (ok) "Added $type" else "Room type already exists or is invalid"
         refresh()
+        // Deliver the outcome on the main thread so callers may safely update Compose state.
+        withContext(Dispatchers.Main) { onComplete(ok) }
     }
 
     fun removeRoomType(roomType: String) = viewModelScope.launch(Dispatchers.IO) {
@@ -259,6 +265,12 @@ internal fun restoreFieldsAfterAttempt(
     restorePassphrase: String,
     success: Boolean,
 ): Pair<String, String> = if (success) "" to "" else restoreText to restorePassphrase
+
+/**
+ * Keep a rejected room type in the form so it can be corrected; only a successful add clears it.
+ */
+internal fun newRoomTypeAfterAttempt(roomType: String, success: Boolean): String =
+    if (success) "" else roomType
 
 /**
  * AdminGuard.clear() also persists adminBiometricEnabled = false, so the Security form must drop

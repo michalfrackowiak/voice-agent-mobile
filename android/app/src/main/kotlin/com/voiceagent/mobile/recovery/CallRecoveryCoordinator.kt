@@ -17,6 +17,9 @@ class CallRecoveryCoordinator(
         Executors.newSingleThreadExecutor { Thread(it, "call-recovery") },
 ) : VoiceAgentEventBus.Listener {
     private val lock = Any()
+    /** Guarded by [lock]; distinguishes activations that reuse the same call ID. */
+    private var activationGeneration = 0L
+
     fun attach() = VoiceAgentEventBus.subscribe(this)
 
     fun detach() = VoiceAgentEventBus.unsubscribe(this)
@@ -31,10 +34,14 @@ class CallRecoveryCoordinator(
 
     override fun onEvent(event: VoiceAgentEvent) {
         when (event) {
-            is VoiceAgentEvent.CallRecovered -> persist(allowEmptyInitial = false)
+            is VoiceAgentEvent.CallRecovered -> {
+                synchronized(lock) { activationGeneration++ }
+                persist(allowEmptyInitial = false)
+            }
             // CallStarted is deliberately not persisted here: BookingAgent resets the session
             // later in the same event dispatch and emits the greeting response, which persists
-            // the fresh session instead.
+            // the fresh session instead. It still starts a new activation for queued saves.
+            VoiceAgentEvent.CallStarted -> synchronized(lock) { activationGeneration++ }
             is VoiceAgentEvent.ResponseGenerated -> persist(allowEmptyInitial = true)
             // Must complete before CallEnded returns: a quick redial can call onCallAdded() and
             // read the snapshot before a queued clear would run, reusing this call's ID and session.
@@ -51,8 +58,10 @@ class CallRecoveryCoordinator(
         // real recovered session; never overwrite a richer snapshot with that transient shell.
         if (!allowEmptyInitial && (session == null || session.isEmptyInitial())) return
         val committedReference = committedProvider()
+        val generation = synchronized(lock) { activationGeneration }
         worker.execute {
             synchronized(lock) {
+                if (generation != activationGeneration) return@execute
                 if (callProvider()?.callId != call.callId) return@execute
                 store.save(
                     CallRecoveryState(

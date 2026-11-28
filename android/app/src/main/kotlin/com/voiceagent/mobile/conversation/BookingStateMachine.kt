@@ -5,6 +5,7 @@ import com.voiceagent.mobile.parser.BookingSessionUpdater
 import com.voiceagent.mobile.parser.ConfirmationAnswer
 import com.voiceagent.mobile.parser.BookingTextParser
 import com.voiceagent.mobile.parser.ParsedUtterance
+import com.voiceagent.mobile.parser.PhoneRules
 import com.voiceagent.mobile.parser.SlotValidator
 import com.voiceagent.mobile.parser.ValidationCode
 import com.voiceagent.mobile.parser.ValidationIssue
@@ -64,7 +65,10 @@ class BookingStateMachine(
             )
             return AgentReply(next, closingText(next))
         }
-        if (text.isBlank()) return repeatWithAttempt(session, ConversationPrompts.repeat(session.language))
+        if (text.isBlank()) {
+            val prompts = promptForState(session)
+            return repeatWithAttempt(session, prompts.joinToString(" "), prompts)
+        }
 
         val parsed = parser.parse(text, transcriptLanguage ?: session.language)
         val next = session.copy(language = parsed.language, updatedAt = System.currentTimeMillis())
@@ -254,11 +258,16 @@ class BookingStateMachine(
     private fun promptForState(session: BookingSession): List<String> = when (session.state) {
         BookingState.DATES -> listOf(ConversationPrompts.askDates(session.language))
         BookingState.GUESTS_AND_ROOMS -> listOf(ConversationPrompts.askGuests(session.language))
-        BookingState.GUEST_DETAILS ->
-            listOf(
-                ConversationPrompts.askGuestName(session.language),
-                ConversationPrompts.askPhone(session.language),
-            )
+        BookingState.GUEST_DETAILS -> {
+            // Only re-ask what is actually missing. A retry after an unrecognized utterance must
+            // not repeat a name captured earlier or a number supplied by caller ID.
+            val prompts = mutableListOf<String>()
+            if (session.guestName.isNullOrBlank()) prompts += ConversationPrompts.askGuestName(session.language)
+            if (session.phoneNumber.isNullOrBlank() || !PhoneRules.isValid(session.phoneNumber)) {
+                prompts += ConversationPrompts.askPhone(session.language)
+            }
+            prompts.ifEmpty { listOf(ConversationPrompts.repeat(session.language)) }
+        }
         BookingState.CONFIRMATION -> listOf(ConversationPrompts.confirmationRequest(session))
         else -> listOf(ConversationPrompts.repeat(session.language))
     }

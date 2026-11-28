@@ -57,9 +57,17 @@ class DateParser {
             }
         }
 
-        val nightsMatch = NIGHTS.find(text)
-        var nights = nightsMatch?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 1..90 }
-        if (nightsMatch != null && nights == null) warnings += "night count could not be interpreted"
+        // A correction can mention the rejected count first ("not three nights, four nights").
+        // Punctuation is stripped by the normalizer, so each previous night phrase is the clause
+        // boundary for the next one; taking the first raw match re-applied the rejected value.
+        val nightsMatches = NIGHTS.findAll(text).toList()
+        val statedNights = nightsMatches.mapIndexedNotNull { index, match ->
+            val segmentStart = nightsMatches.getOrNull(index - 1)?.range?.last?.plus(1) ?: 0
+            if (isNegatedNightCount(text, match.range.first, segmentStart)) null
+            else match.groupValues[1].toIntOrNull()?.takeIf { it in 1..90 }
+        }
+        var nights = statedNights.firstOrNull()
+        if (nightsMatches.isNotEmpty() && nights == null) warnings += "night count could not be interpreted"
 
         val actualNights = if (checkIn != null && checkOut != null && checkOut.date.isAfter(checkIn.date)) {
             ChronoUnit.DAYS.between(checkIn.date, checkOut.date).toInt()
@@ -107,7 +115,11 @@ class DateParser {
     )
 
     private fun parseRange(text: String, language: String, today: LocalDate): Pair<ParsedDate, ParsedDate>? {
-        val match = RANGE.find(text) ?: return null
+        // Try the explicit "od/from ... do/to" form first. BARE_RANGE is anchored to a leading day
+        // number so an unrelated "to" in speech ("i want to stay ...") cannot create a false range.
+        // A correction can contain two ranges ("not from 12 to 15, from 20 to 22"); the first raw
+        // match may be the rejected one, so choose the first non-negated candidate instead.
+        val match = selectRangeMatch(text) ?: return null
         val leftText = match.groupValues[1]
         val rightText = match.groupValues[2]
         val left = parseDatePhrase(leftText, firstMonth(rightText), language, today, match.range.first)
@@ -130,6 +142,38 @@ class DateParser {
             date = date.plusMonths(1)
         }
         return bare.copy(date = date, explicitYear = sibling.explicitYear)
+    }
+
+    private fun selectRangeMatch(text: String): MatchResult? {
+        val explicit = RANGE.findAll(text).toList()
+        // A bare range nested inside an explicit one is the same utterance; keep the explicit
+        // candidate so existing precedence rules remain unchanged.
+        val bare = BARE_RANGE.findAll(text).toList().filterNot { candidate ->
+            explicit.any { candidate.range.first >= it.range.first && candidate.range.last <= it.range.last }
+        }
+        val candidates = (explicit + bare).sortedBy { it.range.first }
+        return candidates.firstOrNull { candidate ->
+            val segmentStart = candidates
+                .filter { it.range.first < candidate.range.first && it.range.last < candidate.range.first }
+                .maxOfOrNull { it.range.last + 1 } ?: 0
+            !isNegatedRange(text, candidate.range.first, segmentStart)
+        }
+    }
+
+    private fun isNegatedRange(text: String, mentionStart: Int, segmentStart: Int): Boolean {
+        val prefix = text.substring(segmentStart, mentionStart)
+        val scopedPrefix = RANGE_CLAUSE_BREAK.findAll(prefix).lastOrNull()
+            ?.let { prefix.substring(it.range.last + 1) }
+            ?: prefix
+        return NEGATED_VALUE_PREFIX.containsMatchIn(scopedPrefix)
+    }
+
+    private fun isNegatedDate(text: String, mentionStart: Int, segmentStart: Int): Boolean {
+        val prefix = text.substring(segmentStart, mentionStart)
+        val scopedPrefix = RANGE_CLAUSE_BREAK.findAll(prefix).lastOrNull()
+            ?.let { prefix.substring(it.range.last + 1) }
+            ?: prefix
+        return NEGATED_VALUE_PREFIX.containsMatchIn(scopedPrefix)
     }
 
     private fun findDates(text: String, language: String, today: LocalDate): List<ParsedDate> {
@@ -186,13 +230,16 @@ class DateParser {
             candidates += date.copy(month = month, confidence = 0.8f * date.confidence)
         }
 
-        return candidates
-            .sortedWith(compareBy<ParsedDate> { it.start }.thenBy { -(it.end - it.start) })
-            .fold(mutableListOf<ParsedDate>()) { accepted, candidate ->
-                val overlaps = accepted.any { candidate.start <= it.end && it.start <= candidate.end }
-                if (!overlaps) accepted += candidate
-                accepted
-            }
+        val ordered = candidates.sortedWith(compareBy<ParsedDate> { it.start }.thenBy { -(it.end - it.start) })
+        val accepted = mutableListOf<ParsedDate>()
+        ordered.forEachIndexed { index, candidate ->
+            val segmentStart = ordered.getOrNull(index - 1)
+                ?.takeIf { it.start < candidate.start }
+                ?.let { it.start + 1 } ?: 0
+            val overlaps = accepted.any { candidate.start <= it.end && it.start <= candidate.end }
+            if (!overlaps && !isNegatedDate(text, candidate.start, segmentStart)) accepted += candidate
+        }
+        return accepted
     }
 
     private fun parseDatePhrase(
@@ -233,6 +280,14 @@ class DateParser {
     private fun firstMonth(text: String): Int? {
         val match = MONTH_ONLY.find(text) ?: return null
         return aliasToMonth[match.value]
+    }
+
+    private fun isNegatedNightCount(text: String, mentionStart: Int, segmentStart: Int): Boolean {
+        val prefix = text.substring(segmentStart, mentionStart)
+        val scopedPrefix = NIGHT_CLAUSE_BREAK.findAll(prefix).lastOrNull()
+            ?.let { prefix.substring(it.range.last + 1) }
+            ?: prefix
+        return NEGATED_VALUE_PREFIX.containsMatchIn(scopedPrefix)
     }
 
     private fun makeDate(
@@ -316,14 +371,41 @@ class DateParser {
 
         private val MONTH_ALTERNATIVES = regexOf(aliasToMonth.keys)
 
+        // A number immediately after a named date is normally a year, but "july 12 30 nights"
+        // and "12 lipca 30 nocy" put the night count there. Kept inside the optional group so
+        // skipping the year also skips this guard.
+        private val NOT_A_NIGHT_COUNT = "(?!\\s*(?:nights?|noce|noc|nocy|noci)\\b)"
+
         val MONTH_ONLY = Regex("\\b($MONTH_ALTERNATIVES)\\b")
-        val MONTH_DAY = Regex("\\b($MONTH_ALTERNATIVES)\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:\\s+(\\d{2,4}))?\\b")
-        val DAY_MONTH = Regex("\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+($MONTH_ALTERNATIVES)(?:\\s+(\\d{2,4}))?\\b")
+        val MONTH_DAY = Regex(
+            "\\b($MONTH_ALTERNATIVES)\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:\\s+(\\d{2,4})$NOT_A_NIGHT_COUNT)?\\b",
+        )
+        val DAY_MONTH = Regex(
+            // "the twelfth of July" normalizes to "the 12 of july"; without the optional
+            // connector this never matched, even though the ordinal itself normalized correctly.
+            "\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:(?:of|the)\\s+)?($MONTH_ALTERNATIVES)" +
+                "(?:\\s+(\\d{2,4})$NOT_A_NIGHT_COUNT)?\\b",
+        )
         val NUMERIC_DATE = Regex("\\b(\\d{1,2})([./-])(\\d{1,2})(?:\\2(\\d{2,4}))?\\b")
         val NIGHTS = Regex("\\b(\\d{1,2})\\s*(?:nights?|noce|noc|nocy|noci)\\b")
+        val NEGATED_VALUE_PREFIX = Regex(
+            "(?<!\\p{L})(?:not|no|nie|bez|zamiast|instead of|don t|do not|won t|would not|wouldn t|couldn t|shouldn t|isn t|aren t|wasn t|weren t|doesn t|didn t|hasn t|haven t|hadn t|mustn t|can t|without)" +
+                "(?:[\\s,;:-]+[a-z0-9]+){0,2}[\\s,;:-]*$",
+        )
+        val NIGHT_CLAUSE_BREAK = Regex("[;,]|\\b(?:but|ale|tylko|zamiast|instead)\\b")
+        val RANGE_CLAUSE_BREAK = Regex("[;,]|\\b(?:but|ale|tylko|instead|rather|zamiast)\\b")
+        private val RANGE_BOUNDARY =
+            "(?:[.,]|\\b(?:od|from|but|ale|tylko|instead|rather|zamiast)\\b|\\z)"
         val BARE_DAY = Regex("\\b(\\d{1,2})\\b")
         val RANGE = Regex(
-            "\\b(?:od|from)\\b(.+?)\\b(?:do|to|until|till)\\b(.+?)(?:[.,]|$)",
+            "\\b(?:od|from)\\b(.+?)\\b(?:do|to|until|till)\\b(.+?)(?=$RANGE_BOUNDARY)",
+        )
+        // "12 to 15 july" / "12 do 15 lipca" omit the leading od/from. Keep the left side broad
+        // enough to carry its own month ("15 july to 20 august") so it is not mistaken for a bare day.
+        // Stop at another range opener so a rejected-then-corrected utterance yields two candidates.
+        val BARE_RANGE = Regex(
+            "\\b(\\d{1,2}(?:st|nd|rd|th)?(?:\\s+(?:$MONTH_ALTERNATIVES))?(?:\\s+\\d{2,4})?)" +
+                "\\s+(?:do|to|until|till)\\b(.+?)(?=$RANGE_BOUNDARY)",
         )
 
         val RELATIVE_DAYS = mapOf(
@@ -332,6 +414,9 @@ class DateParser {
             "dzisiaj" to 0,
             "today" to 0,
             "jutro" to 1,
+            // Genitive form used after "od"/"do" ("od jutra", "do jutra"); English "from
+            // tomorrow" already works, so without this the Polish check-in was never extracted.
+            "jutra" to 1,
             "tomorrow" to 1,
         )
         val RELATIVE_PHRASES = RELATIVE_DAYS.keys.sortedByDescending { it.length }

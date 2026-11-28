@@ -7,10 +7,14 @@ import androidx.room.Query
 import androidx.room.Transaction
 import com.voiceagent.mobile.persistence.core.BookingStatusMachine
 import com.voiceagent.mobile.persistence.core.InsufficientCapacityException
+import com.voiceagent.mobile.persistence.core.RoomInventoryAllocator
 
 class NoSuchBookingException(reference: String) : IllegalArgumentException("booking not found: $reference")
 
 class IllegalStatusTransitionException(reason: String) : IllegalStateException(reason)
+
+class AlreadyCommittedException(val reference: String) :
+    IllegalStateException("booking already committed: $reference")
 
 @Dao
 interface CallSessionDao {
@@ -66,8 +70,15 @@ abstract class BookingDao {
     @Query("SELECT status FROM bookings WHERE reference = :reference")
     abstract fun statusOf(reference: String): String?
 
-    @Query("UPDATE bookings SET status = :status, updated_at = :now WHERE reference = :reference")
+    @Query(
+        "UPDATE bookings SET status = :status, updated_at = :now, " +
+            "confirmed_at = CASE WHEN :status = 'CONFIRMED' AND confirmed_at IS NULL THEN :now ELSE confirmed_at END " +
+            "WHERE reference = :reference",
+    )
     abstract fun updateStatus(reference: String, status: String, now: Long)
+
+    @Query("UPDATE bookings SET room_type = :roomType WHERE reference = :reference")
+    abstract fun updateRoomType(reference: String, roomType: String)
 
     @Query("SELECT * FROM bookings ORDER BY created_at DESC")
     abstract fun allBookings(): List<BookingEntity>
@@ -122,18 +133,37 @@ abstract class BookingDao {
      */
     @Transaction
     open fun commit(booking: BookingEntity, roomType: String, rooms: Int, now: Long) {
-        insertBooking(booking)
-        if (roomType.isNotBlank() && rooms > 0) {
-            if (reserve(roomType, rooms, now) != 1) {
-                throw InsufficientCapacityException("no capacity for $roomType")
-            }
-            markInventoryChecked(booking.reference)
+        val callId = booking.callId?.takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("booking has no call id")
+        confirmedReference(callId)?.let { existing ->
+            throw AlreadyCommittedException(existing)
         }
+        val effectiveRoomType = RoomInventoryAllocator.effectiveType(roomType)
+        if (effectiveRoomType.isBlank() || rooms <= 0) {
+            throw InsufficientCapacityException("no capacity for $effectiveRoomType")
+        }
+        require(booking.status == BookingStatus.CONFIRMED.name) { "booking is not confirmed" }
+        require(booking.confirmedAt != null) { "confirmed booking has no confirmation time" }
+        require(!booking.inventoryChecked) { "booking inventory already checked" }
+        require(
+            effectiveRoomType == RoomInventoryAllocator.effectiveType(booking.roomType),
+        ) { "booking room type mismatch" }
+        require(rooms == booking.rooms) { "booking room count mismatch" }
+        val normalizedBooking = if (booking.roomType == effectiveRoomType) {
+            booking
+        } else {
+            booking.copy(roomType = effectiveRoomType)
+        }
+        insertBooking(normalizedBooking)
+        if (reserve(effectiveRoomType, rooms, now) != 1) {
+            throw InsufficientCapacityException("no capacity for $effectiveRoomType")
+        }
+        markInventoryChecked(normalizedBooking.reference)
         insertHistory(
             BookingStatusHistoryEntity(
-                bookingReference = booking.reference,
+                bookingReference = normalizedBooking.reference,
                 fromStatus = null,
-                toStatus = booking.status,
+                toStatus = normalizedBooking.status,
                 reason = "confirmed by caller",
                 changedAt = now,
             ),
@@ -147,6 +177,23 @@ abstract class BookingDao {
         val transition = BookingStatusMachine.transition(from, to)
         if (!transition.allowed) {
             throw IllegalStatusTransitionException(transition.reason ?: "transition not allowed")
+        }
+        if (to == BookingStatus.CONFIRMED) {
+            val booking = allBookings().firstOrNull { it.reference == reference }
+                ?: throw NoSuchBookingException(reference)
+            if (!booking.inventoryChecked) {
+                val effectiveRoomType = RoomInventoryAllocator.effectiveType(booking.roomType)
+                if (effectiveRoomType.isBlank() || booking.rooms <= 0) {
+                    throw InsufficientCapacityException("no capacity for $effectiveRoomType")
+                }
+                if (reserve(effectiveRoomType, booking.rooms, now) != 1) {
+                    throw InsufficientCapacityException("no capacity for $effectiveRoomType")
+                }
+                if (booking.roomType != effectiveRoomType) {
+                    updateRoomType(reference, effectiveRoomType)
+                }
+                markInventoryChecked(reference)
+            }
         }
         updateStatus(reference, to.name, now)
         insertHistory(

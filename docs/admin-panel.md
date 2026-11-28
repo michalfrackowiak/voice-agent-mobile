@@ -13,7 +13,7 @@ data comes from the local Room database.
 | Rooms | Change room capacities, add a room type, and remove a type with no active reservations. |
 | Bookings | Review bookings and calls, and cancel a booking with a reason. Cancellations append a history row. |
 | Language | Select Polish or English. The next call uses the selection immediately. |
-| Dialogue | Set the retry limit (1-6) before human takeover. The deterministic state machine is rebuilt without restarting the app. |
+| Dialogue | Set the retry limit (1-6) before human takeover. The running deterministic state machine is updated live without restarting the app or losing active calls. |
 | STT | Choose offline Vosk or disable recognition entirely. No cloud STT is offered. |
 | TTS | Select `recorded`, `android`, `lan`, `sherpa` or `silent`, toggle local fallback, configure the optional LAN URL and timeout. Changes rebuild the local router. |
 | Models | Install/delete the small Vosk PL/EN models. Downloads come from alphacephei.com and are stored app-private; no model is bundled. |

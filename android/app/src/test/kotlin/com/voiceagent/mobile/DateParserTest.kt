@@ -50,6 +50,80 @@ class DateParserTest {
     }
 
     @Test
+    fun `bare ranges without a leading od or from still resolve both endpoints`() {
+        val english = parser.parse("12 to 15 july", "en", today)
+        assertEquals(LocalDate.of(2027, 7, 12), english.checkIn)
+        assertEquals(LocalDate.of(2027, 7, 15), english.checkOut)
+        assertEquals(3, english.nights)
+        assertTrue(english.warnings.isEmpty())
+
+        val polish = parser.parse("12 do 15 lipca", "pl", today)
+        assertEquals(LocalDate.of(2027, 7, 12), polish.checkIn)
+        assertEquals(LocalDate.of(2027, 7, 15), polish.checkOut)
+        assertEquals(3, polish.nights)
+        assertTrue(polish.warnings.isEmpty())
+    }
+
+    @Test
+    fun `a night count after a date is not consumed as a year`() {
+        val english = parser.parse("july 12 30 nights", "en", today)
+        assertEquals(LocalDate.of(2027, 7, 12), english.checkIn)
+        assertEquals(LocalDate.of(2027, 8, 11), english.checkOut)
+        assertEquals(30, english.nights)
+        assertTrue(english.warnings.isEmpty())
+
+        val polish = parser.parse("12 lipca 30 nocy", "pl", today)
+        assertEquals(LocalDate.of(2027, 7, 12), polish.checkIn)
+        assertEquals(LocalDate.of(2027, 8, 11), polish.checkOut)
+        assertEquals(30, polish.nights)
+        assertTrue(polish.warnings.isEmpty())
+
+        // A genuine explicit year still wins over a following night count.
+        val explicit = parser.parse("july 12 2028 3 nights", "en", today)
+        assertEquals(LocalDate.of(2028, 7, 12), explicit.checkIn)
+        assertEquals(3, explicit.nights)
+    }
+
+    @Test
+    fun `polish genitive tomorrow is recognized as a relative date`() {
+        val polish = parser.parse("od jutra na 3 noce", "pl", today)
+        assertEquals(LocalDate.of(2027, 7, 1), polish.checkIn)
+        assertEquals(3, polish.nights)
+        assertEquals(LocalDate.of(2027, 7, 4), polish.checkOut)
+
+        val english = parser.parse("from tomorrow for 3 nights", "en", today)
+        assertEquals(LocalDate.of(2027, 7, 1), english.checkIn)
+        assertEquals(3, english.nights)
+    }
+
+    @Test
+    fun `an unrelated to or do does not create a bare range`() {
+        val result = parser.parse("i want to stay 15 july", "en", today)
+        assertEquals(LocalDate.of(2027, 7, 15), result.checkIn)
+        assertNull(result.checkOut)
+
+        val counts = parser.parse("2 adults to 4 children", "en", today)
+        assertNull(counts.checkIn)
+        assertNull(counts.checkOut)
+    }
+
+    @Test
+    fun `a bare range keeps a month named on its left side`() {
+        val result = parser.parse("15 july to 20 august", "en", today)
+        assertEquals(LocalDate.of(2027, 7, 15), result.checkIn)
+        assertEquals(LocalDate.of(2027, 8, 20), result.checkOut)
+        assertEquals(36, result.nights)
+    }
+
+    @Test
+    fun `a prefixed range still wins when an earlier to appears`() {
+        val result = parser.parse("i want to go from 12 to 15 july", "en", today)
+        assertEquals(LocalDate.of(2027, 7, 12), result.checkIn)
+        assertEquals(LocalDate.of(2027, 7, 15), result.checkOut)
+        assertEquals(3, result.nights)
+    }
+
+    @Test
     fun `bare checkout day crosses the year boundary`() {
         val result = parser.parse("od 30 grudnia do 2", "pl", today)
         assertEquals(LocalDate.of(2027, 12, 30), result.checkIn)
@@ -128,5 +202,18 @@ class DateParserTest {
         val result = parser.parse("31 lutego 2027", "pl", today)
         assertEquals(LocalDate.of(2027, 2, 28), result.checkIn)
         assertEquals(0.72f, result.checkInConfidence, 0.0001f)
+    }
+
+    @Test
+    fun `negated standalone dates are not used as check in`() {
+        val english = parser.parse("not 12 july 15 july", "en", today)
+        assertEquals(LocalDate.of(2027, 7, 15), english.checkIn)
+        assertNull(english.checkOut)
+        assertNull(english.nights)
+
+        val polish = parser.parse("nie 12 lipca 15 lipca", "pl", today)
+        assertEquals(LocalDate.of(2027, 7, 15), polish.checkIn)
+        assertNull(polish.checkOut)
+        assertNull(polish.nights)
     }
 }

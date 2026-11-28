@@ -29,6 +29,7 @@
     <string name="main_downloading_model">Downloading %1$s model&#8230;</string>
     <string name="main_downloading_model_progress">Downloading %1$s model&#8230;%2$s</string>
     <string name="main_download_percent"> %1$d%%</string>
+    <string name="main_install_stt_model">Install STT model</string>
     <string name="main_model_installed">Install STT model (installed)</string>
     <string name="main_model_failed">Install STT model (failed: %1$s)</string>
     <string name="main_model_unknown_error">unknown</string>

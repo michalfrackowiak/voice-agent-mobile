@@ -47,6 +47,7 @@ class MainActivity : Activity() {
 
     @Volatile private var audioStatus: CallAudioBridge.Status? = null
     @Volatile private var needsWifi = false
+    @Volatile private var downloadingModel = false
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -119,7 +120,7 @@ class MainActivity : Activity() {
             refreshControlLabels()
         }
         column.addView(languageButton)
-        modelButton = button("Install STT model") { installModel() }
+        modelButton = button(modelLabel(getString(R.string.main_install_stt_model))) { installModel() }
         column.addView(modelButton)
 
         ttsButton = button(labels.tts) { cycleTtsProvider() }
@@ -168,6 +169,7 @@ class MainActivity : Activity() {
 
     private fun installModel() {
         val language = preferences.language
+        downloadingModel = true
         modelButton.text = getString(R.string.main_downloading_model, language)
         Thread {
             val result = runCatching {
@@ -185,6 +187,7 @@ class MainActivity : Activity() {
                         R.string.main_model_failed,
                         result.exceptionOrNull()?.message ?: getString(R.string.main_model_unknown_error),
                     )
+                downloadingModel = false
             }
         }.start()
     }
@@ -235,9 +238,18 @@ class MainActivity : Activity() {
         offText = getString(R.string.main_tts_off),
     )
 
+    private fun modelLabel(currentLabel: String): String = refreshedModelLabel(
+        downloading = downloadingModel,
+        currentLabel = currentLabel,
+        installed = SpeechModelManager.status(this, preferences.language).installed,
+        installedText = getString(R.string.main_model_installed),
+        missingText = getString(R.string.main_install_stt_model),
+    )
+
     private fun refreshControlLabels() {
         val labels = currentControlLabels()
         languageButton.text = labels.language
+        modelButton.text = modelLabel(modelButton.text.toString())
         ttsButton.text = labels.tts
         ttsFallbackButton.text = labels.ttsFallback
     }
