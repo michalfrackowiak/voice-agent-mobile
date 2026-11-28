@@ -14,18 +14,33 @@ val releaseSigningProperties = Properties().apply {
     if (localProperties.isFile) localProperties.inputStream().use { load(it) }
 }
 fun releaseSigningProperty(name: String): String? =
-    releaseSigningProperties.getProperty(name)?.takeIf { it.isNotBlank() }
+    releaseSigningProperties.getProperty(name)?.trim()?.takeIf { it.isNotBlank() }
 
 val releaseKeystore = releaseSigningProperty("voiceagent.release.keystore")
 val releaseStorePassword = releaseSigningProperty("voiceagent.release.storePassword")
 val releaseKeyAlias = releaseSigningProperty("voiceagent.release.keyAlias")
 val releaseKeyPassword = releaseSigningProperty("voiceagent.release.keyPassword")
-val hasReleaseSigning = listOf(
+val releaseSigningValues = listOf(
     releaseKeystore,
     releaseStorePassword,
     releaseKeyAlias,
     releaseKeyPassword
-).all { !it.isNullOrBlank() }
+)
+val presentReleaseSigningProperties = releaseSigningValues.count { !it.isNullOrBlank() }
+val hasReleaseSigning = presentReleaseSigningProperties == releaseSigningValues.size
+
+if (hasReleaseSigning) {
+    val keystoreFile = rootProject.file(releaseKeystore!!)
+    if (!keystoreFile.isFile) {
+        throw GradleException("Release keystore not found: ${keystoreFile.absolutePath}")
+    }
+} else if (presentReleaseSigningProperties > 0) {
+    logger.warn(
+        "Release signing disabled: incomplete configuration " +
+            "($presentReleaseSigningProperties of ${releaseSigningValues.size} voiceagent.release.* properties set). " +
+            "Signing will be skipped and the release will be unsigned."
+    )
+}
 
 android {
     namespace = "com.voiceagent.mobile"
