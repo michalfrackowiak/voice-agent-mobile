@@ -1,9 +1,31 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     kotlin("android")
     id("com.google.devtools.ksp")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Optional machine-local release signing. Values live only in android/local.properties (gitignored),
+// so a normal checkout still builds an unsigned release variant.
+val releaseSigningProperties = Properties().apply {
+    val localProperties = rootProject.file("local.properties")
+    if (localProperties.isFile) localProperties.inputStream().use { load(it) }
+}
+fun releaseSigningProperty(name: String): String? =
+    releaseSigningProperties.getProperty(name)?.takeIf { it.isNotBlank() }
+
+val releaseKeystore = releaseSigningProperty("voiceagent.release.keystore")
+val releaseStorePassword = releaseSigningProperty("voiceagent.release.storePassword")
+val releaseKeyAlias = releaseSigningProperty("voiceagent.release.keyAlias")
+val releaseKeyPassword = releaseSigningProperty("voiceagent.release.keyPassword")
+val hasReleaseSigning = listOf(
+    releaseKeystore,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword
+).all { !it.isNullOrBlank() }
 
 android {
     namespace = "com.voiceagent.mobile"
@@ -14,12 +36,31 @@ android {
     }
     buildToolsVersion = "36.1.0"
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(releaseKeystore!!)
+                storePassword = releaseStorePassword!!
+                keyAlias = releaseKeyAlias!!
+                keyPassword = releaseKeyPassword!!
+            }
+        }
+    }
+
     defaultConfig {
         applicationId = "com.voiceagent.mobile"
         minSdk = 30
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+    }
+
+    buildTypes {
+        getByName("release") {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
     }
 
     buildFeatures {
