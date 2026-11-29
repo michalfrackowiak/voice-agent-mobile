@@ -7,6 +7,8 @@ import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.voiceagent.mobile.persistence.core.RoomInventoryAllocator
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 
 @Database(
     entities = [
@@ -43,15 +45,17 @@ abstract class BookingDatabase : RoomDatabase() {
             .build()
 
         /**
-         * Verifies the database can be read, then quarantines the SQLite files and rebuilds if it
-         * is corrupt. Call off the main thread; the callback receives the quarantined file names.
+         * Verifies the database can be read off the main thread, then quarantines the SQLite files
+         * and rebuilds only when SQLite reports genuine corruption. Other errors are rethrown so a
+         * healthy database is never destroyed; the callback receives the quarantined file names.
          */
         fun openSafely(context: Context, onRecovered: (String) -> Unit = {}): BookingDatabase {
             val first = build(context)
             return try {
-                first.bookingDao().count()
+                runBlocking(Dispatchers.IO) { first.bookingDao().count() }
                 first
             } catch (e: Exception) {
+                if (!DatabaseRecovery.shouldQuarantine(e)) throw e
                 runCatching { first.close() }
                 val base = File(context.applicationContext.getDatabasePath(NAME).path)
                 val plans = DatabaseRecovery.planFor(DatabaseRecovery.filesFor(base), System.currentTimeMillis())

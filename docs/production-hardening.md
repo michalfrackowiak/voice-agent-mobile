@@ -77,9 +77,12 @@ resetting the dialogue, the caller is not greeted again, and the persistence coo
 
 ## Database corruption
 
-`BookingDatabase.openSafely(context)` verifies readability at startup. On corruption it closes the
-handle, renames the main database and its `-wal`, `-shm` and `-journal` files to
-`*.corrupt-<millis>`, rebuilds a fresh seeded database and logs the quarantine names.
+`BookingDatabase.openSafely(context)` verifies readability off the main thread at startup. Only a
+genuine SQLite file-damage error (malformed, not a database, corrupt, disk image) triggers recovery;
+any other error is rethrown without renaming files, so a healthy database is never discarded. On
+genuine corruption it closes the handle, renames the main database and its `-wal`, `-shm` and
+`-journal` files to `*.corrupt-<millis>`, rebuilds a fresh seeded database and logs the quarantine
+names.
 
 **Checklist — database corruption**
 

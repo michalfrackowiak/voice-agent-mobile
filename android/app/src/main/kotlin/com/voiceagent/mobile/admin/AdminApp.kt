@@ -33,7 +33,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.voiceagent.mobile.VoiceAgentApplication
@@ -231,19 +233,35 @@ private fun InventoryScreen(viewModel: AdminViewModel, snapshot: PersistenceSnap
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         snapshot.inventory.forEach { item ->
             Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                ) {
-                    Text(item.roomType, modifier = Modifier.weight(1f))
-                    Text("${item.reserved}/${item.capacity}")
-                    OutlinedButton(onClick = { viewModel.updateCapacity(item.roomType, item.capacity - 1) }, enabled = item.capacity > item.reserved) { Text("-") }
-                    OutlinedButton(onClick = { viewModel.updateCapacity(item.roomType, item.capacity + 1) }) { Text("+") }
-                    OutlinedButton(
-                        onClick = { viewModel.removeRoomType(item.roomType) },
-                        enabled = item.reserved == 0 && RoomInventoryAllocator.canRemove(item.roomType),
-                    ) { Text("Remove") }
+                Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            item.roomType,
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f, fill = false),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text("${item.reserved}/${item.capacity}")
+                    }
+                    Spacer8()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedButton(onClick = { viewModel.updateCapacity(item.roomType, item.capacity - 1) }, enabled = item.capacity > item.reserved) { Text("-") }
+                        OutlinedButton(onClick = { viewModel.updateCapacity(item.roomType, item.capacity + 1) }) { Text("+") }
+                        OutlinedButton(
+                            onClick = { viewModel.removeRoomType(item.roomType) },
+                            enabled = item.reserved == 0 && RoomInventoryAllocator.canRemove(item.roomType),
+                        ) { Text("Remove") }
+                    }
                 }
             }
         }

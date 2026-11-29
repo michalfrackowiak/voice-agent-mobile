@@ -109,9 +109,13 @@ untouched.
 
 ## Corrupt database handling
 
-`BookingDatabase.openSafely(context)` reads the database once at startup. If SQLite reports
-corruption, the open handle is closed, the main file plus `-wal`, `-shm` and `-journal` files are
-renamed to `<name>.corrupt-<millis>` in app-private storage, and a fresh seeded database is built.
+`BookingDatabase.openSafely(context)` reads the database once at startup on an IO worker, even when
+the store is first touched by UI code. Only a `SQLiteException` whose message reports genuine file
+damage (malformed, not a database, corrupt, disk image) triggers recovery; any other error —
+including Room's main-thread access violation — is rethrown so a healthy database is never
+discarded. On genuine corruption the open handle is closed, the main file plus `-wal`, `-shm` and
+`-journal` files are renamed to `<name>.corrupt-<millis>` in app-private storage, and a fresh
+seeded database is built.
 The quarantine names are written to the diagnostics log so staff can decide whether to attempt
 manual recovery before discarding them. No data is uploaded.
 

@@ -51,7 +51,7 @@ class VoiceAgentApplication : Application() {
         )
     }
 
-    /** Coordinators touch this on their workers, so Room verification never runs on the main thread. */
+    /** Alias used by coordinators; openSafely() runs its verification query off the caller's thread. */
     private val workerStore: BookingStore by lazy { store }
 
     override fun onCreate() {
