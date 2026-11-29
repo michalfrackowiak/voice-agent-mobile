@@ -49,6 +49,22 @@ apksigner verify --print-certs android/app/build/outputs/apk/release/app-release
 
 Confirm the printed certificate matches the one you generated in step 1.
 
+## 5. Build and verify a signed AAB (optional, for publishing)
+
+```powershell
+.\gradlew.bat :app:bundleRelease
+```
+
+The bundle is written to `android/app/build/outputs/bundle/release/app-release.aab`. `apksigner`
+only verifies APKs, so verify the bundle with `jarsigner` from the JDK:
+
+```powershell
+jarsigner -verify -verbose -certs android/app/build/outputs/bundle/release/app-release.aab
+```
+
+Confirm the certificate fingerprint printed for the bundle matches the APK from step 4. An AAB has
+no root `AndroidManifest.xml`, which is why `apksigner` rejects it.
+
 ## Notes
 
 - The local key is **for development only**. Do not distribute an APK signed with it and do not
@@ -57,3 +73,6 @@ Confirm the printed certificate matches the one you generated in step 1.
   Android treats them as different apps: the debug build cannot be updated in place by the signed
   release (and vice versa) without uninstalling first, and shared signature-only permissions will
   not carry over.
+- `jarsigner` confirms the bundle's JAR signature and certificate; it does not enroll the app in
+  Play App Signing. Publishing still requires a production keystore (and, if applicable, a separate
+  upload key).
