@@ -306,6 +306,17 @@ The progress log above is complete. The following work is intentionally outside 
 - **Deferred low-confidence candidates:** narrowly scoped behaviors already triaged out stay unchanged unless a new high-confidence defect is confirmed by a failing JVM regression; re-open them only with a deterministic reproduction, using the same red-first workflow as the entries above.
 - **Verification baseline for the current tree:** `:app:lintDebug` reports 0 errors / 17 warnings / 1 hint; `:app:testDebugUnitTest` passes 387/387 across 35 suites; `:app:assembleDebug` and `:app:assembleRelease` succeed, and the signed release APK is verified with `apksigner verify --print-certs`.
 
+### Validation pass (2026-11-29)
+
+A follow-up pass re-checked every item above with read-only subagents:
+
+- **Device-only checks:** audited the Telecom `InCallService`/dialer-role path, Vosk model loading, trim/restart recovery and tone generation. None can be validated here: the emulator has no carrier call or telephony audio device, no PL/EN Vosk models or labeled noise corpus, no live call to redeliver after force-stop, and tone audibility is subjective. Only state-mutating partial checks remain, so no code change was made.
+- **Distribution readiness:** `:app:assembleRelease :app:bundleRelease` succeeded. The APK is verified with `apksigner verify --print-certs`; the AAB is verified with `jarsigner -verify`, and both carry the same certificate SHA-256 `1751a716...f3e5`. This is still the local development key; a production keystore remains mandatory before any distribution. `docs/release.md` now documents the AAB verification step.
+- **Deferred candidates:** reviewed the deterministic parsers, state machine, backup/recovery codecs, database recovery classification, DTMF, PCM and TTS generation-token logic. No new high-confidence, JVM-reproducible defect was found, so no red-first regression or production change was made.
+- **Baseline:** `:app:lintDebug :app:testDebugUnitTest :app:assembleDebug` was re-run and matched exactly: 0 errors / 17 warnings / 1 hint; 387/387 tests across 35 suites, 0 failures/errors/skips.
+
+Build outputs are gitignored; no device install, deploy or publish was performed.
+
 Recommended architecture: Android-first, offline-capable
 
 Polish + English
