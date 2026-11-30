@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -35,6 +36,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -86,7 +90,7 @@ fun AdminApp(
         },
     ) { padding ->
         Row(modifier = Modifier.padding(padding).fillMaxSize()) {
-            NavigationRail {
+            NavigationRail(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 AdminTab.entries.forEach { item ->
                     NavigationRailItem(
                         selected = tab == item,
@@ -442,6 +446,11 @@ private fun SecurityScreen(viewModel: AdminViewModel, app: VoiceAgentApplication
             label = { Text("New admin PIN (4-8 digits)") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.NumberPassword,
+                imeAction = ImeAction.Done,
+            ),
         )
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Switch(checked = biometric && biometricAvailable, onCheckedChange = { biometric = it }, enabled = biometricAvailable)

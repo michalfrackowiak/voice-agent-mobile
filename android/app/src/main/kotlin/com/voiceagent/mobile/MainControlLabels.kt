@@ -23,9 +23,10 @@ internal fun formatMainControlLabels(
 )
 
 /**
- * Keep in-flight download progress on the model button, but otherwise derive its label from the
- * active language's install state. A one-shot result label left behind after a language switch or
- * a model deletion would falsely claim that the current language is ready.
+ * Keep in-flight download progress on the model button, and keep a recorded install failure until
+ * the caller clears it on retry or language change. Otherwise derive the label from the active
+ * language's install state: a one-shot result label left behind after a language switch or a model
+ * deletion would falsely claim that the current language is ready.
  */
 internal fun refreshedModelLabel(
     downloading: Boolean,
@@ -33,9 +34,11 @@ internal fun refreshedModelLabel(
     installed: Boolean,
     installedText: String,
     missingText: String,
+    failure: String? = null,
 ): String = when {
     downloading -> currentLabel
     installed -> installedText
+    failure != null -> failure
     else -> missingText
 }
 

@@ -54,6 +54,70 @@ class MainControlLabelsTest {
     }
 
     @Test
+    fun `model install failure label survives refreshes until retry or success`() {
+        val installedText = "Install STT model (installed)"
+        val missingText = "Install STT model"
+        val failureText = "Install STT model (failed: offline)"
+        val downloadingText = "Downloading pl model…"
+
+        assertEquals(
+            failureText,
+            refreshedModelLabel(
+                downloading = false,
+                currentLabel = missingText,
+                installed = false,
+                installedText = installedText,
+                missingText = missingText,
+                failure = failureText,
+            ),
+        )
+        assertEquals(
+            installedText,
+            refreshedModelLabel(
+                downloading = false,
+                currentLabel = failureText,
+                installed = true,
+                installedText = installedText,
+                missingText = missingText,
+                failure = failureText,
+            ),
+        )
+        assertEquals(
+            downloadingText,
+            refreshedModelLabel(
+                downloading = true,
+                currentLabel = downloadingText,
+                installed = false,
+                installedText = installedText,
+                missingText = missingText,
+                failure = null,
+            ),
+        )
+        assertEquals(
+            installedText,
+            refreshedModelLabel(
+                downloading = false,
+                currentLabel = failureText,
+                installed = true,
+                installedText = installedText,
+                missingText = missingText,
+                failure = null,
+            ),
+        )
+        assertEquals(
+            missingText,
+            refreshedModelLabel(
+                downloading = false,
+                currentLabel = failureText,
+                installed = false,
+                installedText = installedText,
+                missingText = missingText,
+                failure = null,
+            ),
+        )
+    }
+
+    @Test
     fun `resuming adopts an admin-changed endpoint but keeps an unsaved local edit`() {
         assertEquals(
             "http://10.0.0.9:8080",
