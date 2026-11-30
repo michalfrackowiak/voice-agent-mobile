@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -48,6 +49,7 @@ class MainActivity : Activity() {
     @Volatile private var audioStatus: CallAudioBridge.Status? = null
     @Volatile private var needsWifi = false
     @Volatile private var downloadingModel = false
+    @Volatile private var modelFailure: String? = null
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -117,6 +119,7 @@ class MainActivity : Activity() {
             val app = application as VoiceAgentApplication
             app.reconfigureStt()
             app.warmUpTts()
+            modelFailure = null
             refreshControlLabels()
         }
         column.addView(languageButton)
@@ -158,7 +161,16 @@ class MainActivity : Activity() {
             dial(numberInput.text.toString().trim())
         })
         column.addView(button("Play test tone into active call") { CallAudioBridge.agent.playTestTone() })
-        return ScrollView(this).apply { addView(column) }
+        return ScrollView(this).apply {
+            // Mirror InCallActivity: targetSdk 35 draws edge-to-edge, so pad the scroll root by the
+            // system bars. The inner column keeps its original 20dp padding.
+            setOnApplyWindowInsetsListener { view, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+            }
+            addView(column)
+        }
     }
 
     private fun button(label: String, onClick: () -> Unit): Button = Button(this).apply {
@@ -169,6 +181,7 @@ class MainActivity : Activity() {
 
     private fun installModel() {
         val language = preferences.language
+        modelFailure = null
         downloadingModel = true
         modelButton.text = getString(R.string.main_downloading_model, language)
         Thread {
@@ -182,12 +195,16 @@ class MainActivity : Activity() {
             }
             if (result.isSuccess) RecognitionPipeline.onModelInstalled(language)
             runOnUiThread {
-                modelButton.text = if (result.isSuccess) getString(R.string.main_model_installed) else
-                    getString(
-                        R.string.main_model_failed,
-                        result.exceptionOrNull()?.message ?: getString(R.string.main_model_unknown_error),
-                    )
                 downloadingModel = false
+                if (result.isSuccess) {
+                    modelFailure = null
+                    modelButton.text = getString(R.string.main_model_installed)
+                } else {
+                    val message = result.exceptionOrNull()?.message ?: getString(R.string.main_model_unknown_error)
+                    val label = getString(R.string.main_model_failed, message)
+                    modelFailure = label
+                    modelButton.text = label
+                }
             }
         }.start()
     }
@@ -244,6 +261,7 @@ class MainActivity : Activity() {
         installed = SpeechModelManager.status(this, preferences.language).installed,
         installedText = getString(R.string.main_model_installed),
         missingText = getString(R.string.main_install_stt_model),
+        failure = modelFailure,
     )
 
     private fun refreshControlLabels() {
