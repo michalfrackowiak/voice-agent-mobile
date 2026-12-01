@@ -76,7 +76,12 @@ class BookingStateMachine(
         // not a request to cancel the whole call and hand over to a human.
         val confirmationRefusal = session.state == BookingState.CONFIRMATION &&
             parsed.confirmation == ConfirmationAnswer.NO
-        if (!confirmationRefusal &&
+        // At confirmation a caller may cancel a *detail* ("yes, but cancel the breakfast"). That is
+        // a slot correction, not a request to cancel the whole booking; routing it to a human ended
+        // the call and dropped both the confirmation and the correction.
+        val confirmationDetailCorrection = session.state == BookingState.CONFIRMATION &&
+            parsed.intent == BookingIntent.CANCELLATION && parsed.slots.hasSlots()
+        if (!confirmationRefusal && !confirmationDetailCorrection &&
             (parsed.intent == BookingIntent.CANCELLATION || parsed.intent == BookingIntent.INFORMATION)
         ) {
             return takeover(next, "unsupported intent: ${parsed.intent}")

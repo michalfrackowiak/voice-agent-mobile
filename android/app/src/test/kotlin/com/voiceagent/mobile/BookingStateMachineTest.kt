@@ -489,6 +489,28 @@ class BookingStateMachineTest {
     }
 
     @Test
+    fun `affirmative with a cancelled detail does not end the call`() {
+        val session = BookingSession.empty("en", "call_cancel_detail", "600100200").copy(
+            state = BookingState.CONFIRMATION,
+            checkIn = today.plusDays(7),
+            checkOut = today.plusDays(9),
+            nights = 2,
+            adults = 2,
+            children = 0,
+            rooms = 1,
+            guestName = "jan kowalski",
+            phoneNumber = "600100200",
+            specialRequests = listOf("breakfast"),
+        )
+
+        val reply = machine.handle(session, "Yes, but cancel the breakfast.", "en", 0.9f)
+
+        assertFalse(reply.ended)
+        assertFalse(reply.session.state == BookingState.HUMAN_TAKEOVER)
+        assertFalse(reply.session.confirmed)
+    }
+
+    @Test
     fun `low confidence confirmation does not finalize booking`() {
         var session = BookingSession.empty("en", "call_lc_confirm", "600100200").copy(
             state = BookingState.CONFIRMATION,

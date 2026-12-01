@@ -1,5 +1,7 @@
 package com.voiceagent.mobile.config
 
+import java.util.Locale
+
 /**
  * Validation rules for locally persisted settings. Reading and writing both use these helpers so
  * stale or hand-edited values cannot reach the speech engines.
@@ -40,5 +42,5 @@ object PreferenceValues {
         MAX_CONVERSATION_ATTEMPTS,
     )
 
-    private fun normalized(value: String?): String = value?.trim()?.lowercase().orEmpty()
+    private fun normalized(value: String?): String = value?.trim()?.lowercase(Locale.ROOT).orEmpty()
 }

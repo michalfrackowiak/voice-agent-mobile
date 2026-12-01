@@ -127,6 +127,9 @@ object CallRecoveryCodec {
                 nights != null &&
                     nights == ChronoUnit.DAYS.between(checkInDate, checkOutDate).toInt(),
             ) { "confirmed recovery nights disagree with dates" }
+            require(adults != null && adults in 1..10) { "confirmed recovery session has invalid adults" }
+            require(children != null && children in 0..10) { "confirmed recovery session has invalid children" }
+            require(rooms != null && rooms in 1..10) { "confirmed recovery session has invalid rooms" }
             val name = dec(p[11])
             val phone = dec(p[12])
             require(!name.isNullOrBlank() && !phone.isNullOrBlank() && PhoneRules.isValid(phone)) {

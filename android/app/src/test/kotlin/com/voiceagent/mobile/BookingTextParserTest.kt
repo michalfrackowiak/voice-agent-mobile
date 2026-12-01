@@ -54,6 +54,24 @@ class BookingTextParserTest {
     }
 
     @Test
+    fun `bare common answers resolve language without relying on the tag`() {
+        // Bare answers carry no other marker, so their own language markers must decide.
+        assertEquals("pl", LanguageDetector.detect("dobrze", "en"))
+        assertEquals("en", LanguageDetector.detect("okay", "pl"))
+        assertEquals("en", LanguageDetector.detect("yeah", "pl"))
+        assertEquals("en", LanguageDetector.detect("yep", "pl"))
+        assertEquals("pl", parser.parse("dobrze", "en").language)
+        assertEquals("en", parser.parse("okay", "pl").language)
+    }
+
+    @Test
+    fun `a couple of counts extract as two`() {
+        assertEquals(2, parser.parse("a couple of nights", "en").slots.nights)
+        assertEquals(2, parser.parse("a couple of adults", "en").slots.adults)
+        assertEquals(2, parser.parse("a couple of rooms", "en").slots.rooms)
+    }
+
+    @Test
     fun `extracts polish spoken dates and derives nights`() {
         val result = parser.parse(
             "Chciałbym zarezerwować pokój od dwunastego do piętnastego lipca.",

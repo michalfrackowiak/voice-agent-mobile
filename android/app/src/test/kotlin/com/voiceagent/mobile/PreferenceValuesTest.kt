@@ -3,6 +3,7 @@ package com.voiceagent.mobile
 import com.voiceagent.mobile.config.PreferenceValues
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.util.Locale
 
 class PreferenceValuesTest {
     @Test
@@ -12,6 +13,21 @@ class PreferenceValuesTest {
         assertEquals("pl", PreferenceValues.language("de"))
         assertEquals("pl", PreferenceValues.language(" pl-PL "))
         assertEquals("en", PreferenceValues.language("EN_us"))
+    }
+
+    @Test
+    fun `normalization is locale independent`() {
+        val original = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            assertEquals("disabled", PreferenceValues.sttEngine(" DISABLED "))
+            assertEquals("vosk", PreferenceValues.sttEngine(" VOSK "))
+            assertEquals("silent", PreferenceValues.ttsProvider("SILENT"))
+            assertEquals("recorded", PreferenceValues.ttsProvider(" RECORDED "))
+            assertEquals("en", PreferenceValues.language("EN_us"))
+        } finally {
+            Locale.setDefault(original)
+        }
     }
 
     @Test

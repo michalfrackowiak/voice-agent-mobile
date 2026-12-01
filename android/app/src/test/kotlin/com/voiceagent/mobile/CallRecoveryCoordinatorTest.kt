@@ -627,6 +627,8 @@ class CallRecoveryCoordinatorTest {
         listOf(
             confirmed().copy(nights = 5),
             confirmed().copy(guestName = "", phoneNumber = "12345"),
+            confirmed().copy(adults = null),
+            confirmed().copy(rooms = null),
         ).forEach { invalid ->
             assertTrue(
                 runCatching { CallRecoveryCodec.decode(encoded(invalid)) }

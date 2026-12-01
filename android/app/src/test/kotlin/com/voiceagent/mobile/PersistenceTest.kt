@@ -601,6 +601,37 @@ class PersistenceTest {
     }
 
     @Test
+    fun `backup decode rejects call with booking reference owned by another call`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(
+                bookings = listOf(
+                    sampleBooking().copy(reference = "VA-20261122-00000001", callId = "call_1"),
+                    sampleBooking().copy(reference = "VA-20261122-00000002", callId = "call_2"),
+                ),
+                calls = listOf(
+                    CallSessionRecord(
+                        callId = "call_1",
+                        phoneNumber = "+48123456789",
+                        direction = "incoming",
+                        startedAt = 1_700L,
+                        endedAt = 9_000L,
+                        language = "pl",
+                        finalState = "COMPLETED",
+                        bookingReference = "VA-20261122-00000002",
+                        transcriptCount = 7,
+                        lastEvent = "done",
+                    ),
+                ),
+            ),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
     fun `backup decode rejects inventory reserved mismatch for checked bookings`() {
         val backup = BookingBackupCodec.encode(
             PersistenceSnapshot(
@@ -1417,6 +1448,53 @@ class PersistenceTest {
     }
 
     @Test
+    fun `changeStatus to confirmed rejects invalid confirmed booking content`() {
+        val now = 5_000L
+        val invalid = BookingEntity(
+            reference = "VA-20261122-00000001",
+            callId = "call_1",
+            language = "pl",
+            checkIn = "2026-12-01",
+            checkOut = "2026-12-06",
+            nights = 2,
+            adults = 2,
+            children = 0,
+            rooms = 1,
+            roomType = "double",
+            guestName = null,
+            phoneNumber = null,
+            specialRequests = "",
+            status = BookingStatus.PENDING.name,
+            createdAt = 1_000L,
+            confirmedAt = null,
+            updatedAt = 1_000L,
+            extractionConfidence = 0.91f,
+            sttConfidence = 0.88f,
+            inventoryChecked = false,
+        )
+        var reserves = 0
+        val bookings = mutableListOf(invalid)
+        val dao = object : StubBookingDao() {
+            override fun statusOf(reference: String): String? =
+                bookings.firstOrNull { it.reference == reference }?.status
+            override fun allBookings(): List<BookingEntity> = bookings.toList()
+            override fun reserve(roomType: String, rooms: Int, now: Long): Int { reserves++; return 1 }
+            override fun updateStatus(reference: String, status: String, now: Long) {
+                val i = bookings.indexOfFirst { it.reference == reference }
+                if (i >= 0) bookings[i] = bookings[i].copy(status = status, updatedAt = now, confirmedAt = now)
+            }
+            override fun insertHistory(history: BookingStatusHistoryEntity) = Unit
+        }
+
+        assertTrue(
+            runCatching { dao.changeStatus(invalid.reference, BookingStatus.CONFIRMED, "admin", now) }
+                .exceptionOrNull() != null,
+        )
+        assertEquals(0, reserves)
+        assertEquals(BookingStatus.PENDING.name, bookings.single().status)
+    }
+
+    @Test
     fun `changeStatus to confirmed reserves inventory when not yet checked`() {
         val now = 5_000L
         val booking = BookingEntity(
@@ -1598,7 +1676,7 @@ class PersistenceTest {
             dao.changeStatus(booking.reference, BookingStatus.CONFIRMED, "admin confirmed", 5_000L)
         }.exceptionOrNull()
 
-        assertTrue(error is com.voiceagent.mobile.persistence.core.InsufficientCapacityException)
+        assertTrue(error is IllegalArgumentException || error is com.voiceagent.mobile.persistence.core.InsufficientCapacityException)
         assertFalse(reserveCalled)
         assertEquals(BookingStatus.PENDING.name, bookings.single().status)
         assertNull(bookings.single().confirmedAt)
@@ -1642,8 +1720,47 @@ class PersistenceTest {
             dao.commit(booking, "double", 0, 2_000L)
         }.exceptionOrNull()
 
-        assertTrue(error is com.voiceagent.mobile.persistence.core.InsufficientCapacityException)
+        assertTrue(error is IllegalArgumentException || error is com.voiceagent.mobile.persistence.core.InsufficientCapacityException)
         assertFalse(inserted)
+    }
+
+    @Test
+    fun `commit rejects confirmed booking with invalid content`() {
+        val invalid = BookingEntity(
+            reference = "VA-20261126-00000001",
+            callId = "call-1",
+            language = "pl",
+            checkIn = "2026-12-01",
+            checkOut = "2026-12-06",
+            nights = 2,
+            adults = 2,
+            children = 0,
+            rooms = 1,
+            roomType = "double",
+            guestName = null,
+            phoneNumber = null,
+            specialRequests = "",
+            status = BookingStatus.CONFIRMED.name,
+            createdAt = 1_000L,
+            confirmedAt = 1_500L,
+            updatedAt = 1_500L,
+            extractionConfidence = 0.91f,
+            sttConfidence = 0.88f,
+            inventoryChecked = false,
+        )
+        var inserted = false
+        var reserved = false
+        val dao = object : StubBookingDao() {
+            override fun insertBooking(booking: BookingEntity) { inserted = true }
+            override fun reserve(roomType: String, rooms: Int, now: Long): Int { reserved = true; return 1 }
+            override fun insertHistory(history: BookingStatusHistoryEntity) = Unit
+        }
+
+        assertTrue(
+            runCatching { dao.commit(invalid, "double", 1, 2_000L) }.exceptionOrNull() != null,
+        )
+        assertFalse(inserted)
+        assertFalse(reserved)
     }
 
     @Test

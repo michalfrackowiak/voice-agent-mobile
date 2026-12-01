@@ -35,6 +35,24 @@ Speech models are downloaded on demand and are not bundled in the APK. Call audi
 and backups are handled locally; the optional LAN TTS provider sends synthesis requests only to the
 configured endpoint.
 
+## How it works
+
+```mermaid
+flowchart LR
+    Caller([Phone caller]) -->|cellular call| Telecom[Android Telecom / InCallService]
+    Telecom --> Bridge[Local call-audio bridge\nloopback PCM + shell helper]
+    Bridge --> STT[Offline STT\nVosk PL/EN + VAD]
+    STT --> Agent[Deterministic booking agent\nstate machine + parsers]
+    Agent --> TTS[TTS router\nrecorded / Android / LAN / silent]
+    TTS --> Bridge
+    Agent -->|explicit verbal confirmation| DB[(Room DB\nbookings, inventory, history)]
+    DB --> Admin[Local admin panel\nreview, export, backup/restore]
+    Admin -. settings apply live .-> Agent
+```
+
+> The diagram shows the on-device flow. Only model download and optional LAN TTS use the network;
+> call audio, transcripts, bookings, and backups stay local.
+
 ## Requirements
 
 - JDK 21 for the Gradle JVM (Kotlin/Java bytecode target is 17); Gradle 8.13 via the included
@@ -66,7 +84,7 @@ selection, wireless debugging, call-audio routing and installed speech/TTS voice
 on a supported Android phone.
 
 Current verification baseline: `:app:lintDebug` reports 0 errors, `:app:testDebugUnitTest` passes
-382/382 tests across 34 suites, and `:app:assembleDebug` succeeds.
+408/408 tests across 35 suites, and `:app:assembleDebug` succeeds.
 
 ### Release signing
 
@@ -130,10 +148,22 @@ unless a user exports or copies them elsewhere. See [booking persistence](docs/p
 [admin panel](docs/admin-panel.md) and [production hardening](docs/production-hardening.md) for
 implementation details and device verification checklists.
 
+## Documentation
+
+| Document | Purpose |
+| --- | --- |
+| [User guide](docs/user-guide.md) | Staff walkthrough: install, first run, calls, admin, backups, troubleshooting. |
+| [Admin panel](docs/admin-panel.md) | Admin tabs, security/PIN/biometric behavior, rotation and accessibility notes. |
+| [Booking persistence](docs/persistence.md) | Room schema, booking flow, backup formats, restore validation, corrupt-DB recovery. |
+| [TTS recordings](docs/tts-recordings.md) | Prompt recording locations, formats, and naming. |
+| [Release](docs/release.md) | Local signing, release build, APK/AAB verification. |
+| [Production hardening](docs/production-hardening.md) | Manual device/network/memory checklists and known hardware-blocked items. |
+| [Roadmap](roadmap.md) | Verified progress log, red-first hardening evidence, and remaining validation. |
+
 ## Verification status
 
 Automated JVM verification (lint, unit tests, debug build, release checks) passes. Current baseline:
-`:app:lintDebug` 0 errors / 17 warnings / 1 hint, `:app:testDebugUnitTest` 399/399 across 35 suites
+`:app:lintDebug` 0 errors / 17 warnings / 1 hint, `:app:testDebugUnitTest` 408/408 across 35 suites
 (0 failures/errors/skips), `:app:assembleDebug` produces the debug APK. The following remain
 **manual, hardware-blocked** checklist items and are not claimed as verified here: real-device
 compatibility and two-way call audio, Vosk accuracy on live speech, low-memory behavior, process

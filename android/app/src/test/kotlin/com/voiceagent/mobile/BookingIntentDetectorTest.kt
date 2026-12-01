@@ -31,6 +31,30 @@ class BookingIntentDetectorTest {
     }
 
     @Test
+    fun `availability questions with any determiner stay booking intents`() {
+        assertEquals(
+            BookingIntent.NEW_BOOKING,
+            BookingIntentDetector.intent("do you have any rooms for two nights"),
+        )
+        assertEquals(
+            BookingIntent.NEW_BOOKING,
+            BookingIntentDetector.intent("czy macie jakies pokoje na 2 noce"),
+        )
+        // A generic question with the same determiner must remain an information request.
+        assertEquals(BookingIntent.INFORMATION, BookingIntentDetector.intent("do you have any parking"))
+    }
+
+    @Test
+    fun `negated cancellation is not a cancellation intent`() {
+        assertEquals(
+            BookingIntent.NEW_BOOKING,
+            BookingIntentDetector.intent("no i don t want to cancel i want to book a room"),
+        )
+        // An unnegated cancellation must still be recognized.
+        assertEquals(BookingIntent.CANCELLATION, BookingIntentDetector.intent("cancel my booking"))
+    }
+
+    @Test
     fun `negated confirmations are not treated as ambiguous`() {
         assertEquals(ConfirmationAnswer.NO, BookingIntentDetector.confirmation("not correct"))
         assertEquals(ConfirmationAnswer.NO, BookingIntentDetector.confirmation("nie potwierdzam"))

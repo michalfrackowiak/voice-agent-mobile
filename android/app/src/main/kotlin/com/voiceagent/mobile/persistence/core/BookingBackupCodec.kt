@@ -90,6 +90,15 @@ object BookingBackupCodec {
         require(callIds.size == callIds.toSet().size) {
             "duplicate call callId in backup"
         }
+        val bookingByReference = bookings.associateBy { it.reference }
+        for (call in calls) {
+            val ref = call.bookingReference ?: continue
+            val booking = bookingByReference[ref]
+            require(booking != null) { "call ${call.callId} references unknown booking $ref" }
+            require(booking.callId == call.callId) {
+                "call ${call.callId} references booking $ref owned by ${booking.callId}"
+            }
+        }
         val expectedReserved = mutableMapOf<String, Int>()
         for (booking in bookings) {
             if (!booking.inventoryChecked) continue

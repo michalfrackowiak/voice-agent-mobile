@@ -17,10 +17,10 @@ enum class ConfirmationAnswer {
 /** Runs on normalized text. Explicit yes/no is required before a booking is finalized. */
 object BookingIntentDetector {
     fun intent(text: String): BookingIntent = when {
-        matches(CANCELLATION_MARKERS, text) -> BookingIntent.CANCELLATION
-        matches(CHANGE_MARKERS, text) -> BookingIntent.CHANGE
+        matchesUnnegated(CANCELLATION_MARKERS, text) -> BookingIntent.CANCELLATION
+        matchesUnnegated(CHANGE_MARKERS, text) -> BookingIntent.CHANGE
         // "Do you have a room?" / "Czy macie pokoj?" are booking openers that use the same
-        // question form as generic information requests. One article or room-type adjective may
+        // question form as generic information requests. One determiner or room-type adjective may
         // sit between the opener and the room noun; broad questions such as "do you have parking"
         // stay INFORMATION. Check these before the broad INFORMATION openers.
         AVAILABILITY_PATTERN.containsMatchIn(text) -> BookingIntent.NEW_BOOKING
@@ -57,6 +57,19 @@ object BookingIntentDetector {
         containsPhrase(phrase, text)
     }
 
+    /**
+     * Intents must not fire on a negated mention: "I don't want to cancel, I want to book" asks for
+     * a booking, and "nie chce zmieniac" is not a change request. Negation was already scoped for
+     * confirmation answers and slot corrections, but intents matched raw phrases and handed such
+     * calls to a human before any slot was collected.
+     */
+    private fun matchesUnnegated(phrases: List<String>, text: String): Boolean =
+        phrases.any { phrase ->
+            phraseRegex(phrase).findAll(text).any { match ->
+                !NEGATION_PREFIX.containsMatchIn(text.substring(0, match.range.first))
+            }
+        }
+
     private fun matchingPhrases(phrases: List<String>, text: String): List<String> =
         phrases.filter { containsPhrase(it, text) }
 
@@ -69,7 +82,7 @@ object BookingIntentDetector {
     private fun negatedPositivePhrases(positives: List<String>, text: String): List<String> =
         positives.filter { positive ->
             phraseRegex(positive).findAll(text).any { match ->
-                NEGATED_POSITIVE_PREFIX.containsMatchIn(text.substring(0, match.range.first))
+                NEGATION_PREFIX.containsMatchIn(text.substring(0, match.range.first))
             }
         }
 
@@ -85,7 +98,7 @@ object BookingIntentDetector {
     )
     private val AVAILABILITY_PATTERN = Regex(
         "(?<!\\p{L})(?:do you have|czy macie)" +
-            "(?:\\s+(?:a|the|some))?" +
+            "(?:\\s+(?:a|the|some|any|jakies))?" +
             "(?:\\s+(?:single|double|twin|family|suite|apartament|jednosobowy|jednoosobowy|" +
             "dwuosobowy|podwojny|blizniaczy|rodzinny))?" +
             "\\s+(?:rooms?|pokoje?)(?!\\p{L})",
@@ -104,12 +117,12 @@ object BookingIntentDetector {
     private val CORRECTION_MARKERS = listOf("ale", "but", "actually", "wlasciwie", "instead")
 
     /**
-     * A refusal may place the negation several words before the affirmative ("I don't want to
-     * confirm", "I won't confirm"). Matching only an immediately adjacent, hard-coded negation
-     * misclassified those as YES and could commit a booking against an explicit refusal. Bounded
-     * filler words keep unrelated earlier clauses from swallowing a clear "yes".
+     * A negation may sit several bounded filler words before the word it qualifies ("I don't want
+     * to confirm", "I don't want to cancel"). Matching only an immediately adjacent, hard-coded
+     * negation misclassified those as YES or as a cancellation/change intent. The filler bound
+     * keeps unrelated earlier clauses from swallowing a clear affirmative or request.
      */
-    private val NEGATED_POSITIVE_PREFIX = Regex(
+    private val NEGATION_PREFIX = Regex(
         "(?<!\\p{L})(?:cannot|do not|don t|won t|would not|can t|never|not|nie" +
             // TextNormalizer turns apostrophes into spaces, so "wouldn't" arrives as "wouldn t".
             // Omitting these common contractions let "I wouldn't confirm" classify as YES and
