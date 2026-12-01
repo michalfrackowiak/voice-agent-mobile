@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +17,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -23,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -42,7 +46,41 @@ class AdminActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         val app = application as VoiceAgentApplication
         setContent {
-            MaterialTheme {
+            // Follow the system night mode; the XML theme resolves the same palette via values-night.
+            val colorScheme = if (isSystemInDarkTheme()) {
+                darkColorScheme(
+                    primary = Color(0xFFE7E9EC), // ink
+                    onPrimary = Color(0xFF141619), // on_ink
+                    secondary = Color(0xFF969CA3), // muted
+                    onSecondary = Color(0xFF141619), // on_ink
+                    background = Color(0xFF141619), // paper
+                    onBackground = Color(0xFFE7E9EC), // ink
+                    surface = Color(0xFF1C1F23), // surface
+                    onSurface = Color(0xFFE7E9EC), // ink
+                    surfaceVariant = Color(0xFF24282D), // soft
+                    onSurfaceVariant = Color(0xFF969CA3), // muted
+                    error = Color(0xFFF08A80), // bad
+                    onError = Color(0xFF141619), // on_ink
+                    outline = Color(0xFF2D3136), // line
+                )
+            } else {
+                lightColorScheme(
+                    primary = Color(0xFF1B1D20), // ink
+                    onPrimary = Color(0xFFFFFFFF), // on_ink
+                    secondary = Color(0xFF6A6F75), // muted
+                    onSecondary = Color(0xFFFFFFFF), // on_ink
+                    background = Color(0xFFF4F5F6), // paper
+                    onBackground = Color(0xFF1B1D20), // ink
+                    surface = Color(0xFFFFFFFF), // surface
+                    onSurface = Color(0xFF1B1D20), // ink
+                    surfaceVariant = Color(0xFFECEEF0), // soft
+                    onSurfaceVariant = Color(0xFF6A6F75), // muted
+                    error = Color(0xFFB3261E), // bad
+                    onError = Color(0xFFFFFFFF), // on_ink
+                    outline = Color(0xFFDCDFE3), // line
+                )
+            }
+            MaterialTheme(colorScheme = colorScheme) {
                 var unlocked by remember {
                     mutableStateOf(!AdminGuard.isConfigured(app.preferences))
                 }

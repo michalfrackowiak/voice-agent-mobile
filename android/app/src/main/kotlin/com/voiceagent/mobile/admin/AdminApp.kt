@@ -33,9 +33,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -43,6 +46,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.voiceagent.mobile.VoiceAgentApplication
+import com.voiceagent.mobile.admin.security.AdminGuard
+import com.voiceagent.mobile.installAction
+import com.voiceagent.mobile.languageDisplayName
 import com.voiceagent.mobile.persistence.BookingStatus
 import com.voiceagent.mobile.persistence.PersistenceSnapshot
 import com.voiceagent.mobile.persistence.core.RoomInventoryAllocator
@@ -72,7 +78,8 @@ fun AdminApp(
 ) {
     val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
-    var tab by remember { mutableStateOf(AdminTab.DASHBOARD) }
+    var tabName by rememberSaveable { mutableStateOf(AdminTab.DASHBOARD.name) }
+    val tab = AdminTab.entries.firstOrNull { it.name == tabName } ?: AdminTab.DASHBOARD
 
     LaunchedEffect(message) {
         if (message != null) {
@@ -94,7 +101,7 @@ fun AdminApp(
                 AdminTab.entries.forEach { item ->
                     NavigationRailItem(
                         selected = tab == item,
-                        onClick = { tab = item },
+                        onClick = { tabName = item.name },
                         icon = { Text(item.glyph) },
                         label = { Text(item.label) },
                     )
@@ -136,7 +143,10 @@ private fun DashboardScreen(
     val cancelled = snapshot.bookings.count { it.status == BookingStatus.CANCELLED }
     val capacity = snapshot.inventory.sumOf { it.capacity }
     val reserved = snapshot.inventory.sumOf { it.reserved }
+    // Restore input holds a pasted backup with guest PII; keep it in memory only, like the
+    // passphrases below. Non-secret drafts and selections are restoreable across rotation.
     var restoreText by remember { mutableStateOf("") }
+    // Passphrases are secrets: keep them in memory only, never in the saved-state bundle.
     var backupPassphrase by remember { mutableStateOf("") }
     var restorePassphrase by remember { mutableStateOf("") }
 
@@ -214,10 +224,10 @@ private fun Metric(title: String, value: String, modifier: Modifier) {
 
 @Composable
 private fun HotelProfileScreen(viewModel: AdminViewModel, app: VoiceAgentApplication) {
-    var name by remember { mutableStateOf(app.preferences.hotelName) }
-    var address by remember { mutableStateOf(app.preferences.hotelAddress) }
-    var phone by remember { mutableStateOf(app.preferences.hotelPhone) }
-    var email by remember { mutableStateOf(app.preferences.hotelEmail) }
+    var name by rememberSaveable { mutableStateOf(app.preferences.hotelName) }
+    var address by rememberSaveable { mutableStateOf(app.preferences.hotelAddress) }
+    var phone by rememberSaveable { mutableStateOf(app.preferences.hotelPhone) }
+    var email by rememberSaveable { mutableStateOf(app.preferences.hotelEmail) }
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         OutlinedTextField(name, { name = it }, label = { Text("Hotel name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -231,8 +241,8 @@ private fun HotelProfileScreen(viewModel: AdminViewModel, app: VoiceAgentApplica
 
 @Composable
 private fun InventoryScreen(viewModel: AdminViewModel, snapshot: PersistenceSnapshot) {
-    var newType by remember { mutableStateOf("") }
-    var newCapacity by remember { mutableStateOf("5") }
+    var newType by rememberSaveable { mutableStateOf("") }
+    var newCapacity by rememberSaveable { mutableStateOf("5") }
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         snapshot.inventory.forEach { item ->
@@ -259,9 +269,23 @@ private fun InventoryScreen(viewModel: AdminViewModel, snapshot: PersistenceSnap
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        OutlinedButton(onClick = { viewModel.updateCapacity(item.roomType, item.capacity - 1) }, enabled = item.capacity > item.reserved) { Text("-") }
-                        OutlinedButton(onClick = { viewModel.updateCapacity(item.roomType, item.capacity + 1) }) { Text("+") }
                         OutlinedButton(
+                            modifier = Modifier.semantics {
+                                contentDescription = decreaseCapacityLabel(item.roomType)
+                            },
+                            onClick = { viewModel.updateCapacity(item.roomType, item.capacity - 1) },
+                            enabled = item.capacity > item.reserved,
+                        ) { Text("-") }
+                        OutlinedButton(
+                            modifier = Modifier.semantics {
+                                contentDescription = increaseCapacityLabel(item.roomType)
+                            },
+                            onClick = { viewModel.updateCapacity(item.roomType, item.capacity + 1) },
+                        ) { Text("+") }
+                        OutlinedButton(
+                            modifier = Modifier.semantics {
+                                contentDescription = removeRoomTypeLabel(item.roomType)
+                            },
                             onClick = { viewModel.removeRoomType(item.roomType) },
                             enabled = item.reserved == 0 && RoomInventoryAllocator.canRemove(item.roomType),
                         ) { Text("Remove") }
@@ -283,7 +307,7 @@ private fun InventoryScreen(viewModel: AdminViewModel, snapshot: PersistenceSnap
 
 @Composable
 private fun BookingsScreen(viewModel: AdminViewModel, snapshot: PersistenceSnapshot) {
-    var reason by remember { mutableStateOf("staff cancellation") }
+    var reason by rememberSaveable { mutableStateOf("staff cancellation") }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item { Text("Bookings", style = MaterialTheme.typography.titleMedium) }
@@ -314,12 +338,19 @@ private fun BookingsScreen(viewModel: AdminViewModel, snapshot: PersistenceSnaps
 
 @Composable
 private fun LanguageScreen(viewModel: AdminViewModel, app: VoiceAgentApplication) {
-    var selected by remember { mutableStateOf(app.preferences.language) }
+    var selected by rememberSaveable { mutableStateOf(app.preferences.language) }
     Column {
-        listOf("pl" to "Polski", "en" to "English").forEach { (code, label) ->
+        listOf("pl", "en").forEach { code ->
+            val displayName = languageDisplayName(code)
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                RadioButton(selected = selected == code, onClick = { selected = code; viewModel.setLanguage(code) })
-                Text(label)
+                RadioButton(
+                    modifier = Modifier.semantics {
+                        contentDescription = languageOptionLabel(displayName)
+                    },
+                    selected = selected == code,
+                    onClick = { selected = code; viewModel.setLanguage(code) },
+                )
+                Text(displayName)
             }
         }
     }
@@ -327,7 +358,7 @@ private fun LanguageScreen(viewModel: AdminViewModel, app: VoiceAgentApplication
 
 @Composable
 private fun ConversationScreen(viewModel: AdminViewModel, app: VoiceAgentApplication) {
-    var attempts by remember { mutableStateOf(app.preferences.conversationAttempts.toString()) }
+    var attempts by rememberSaveable { mutableStateOf(app.preferences.conversationAttempts.toString()) }
     Column {
         OutlinedTextField(
             attempts,
@@ -344,11 +375,15 @@ private fun ConversationScreen(viewModel: AdminViewModel, app: VoiceAgentApplica
 
 @Composable
 private fun SttScreen(viewModel: AdminViewModel, app: VoiceAgentApplication) {
-    var selected by remember { mutableStateOf(app.preferences.sttEngine) }
+    var selected by rememberSaveable { mutableStateOf(app.preferences.sttEngine) }
     Column {
         listOf("vosk" to "Vosk (offline)", "disabled" to "Disabled").forEach { (code, label) ->
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                RadioButton(selected = selected == code, onClick = { selected = code; viewModel.setSttEngine(code) })
+                RadioButton(
+                    modifier = Modifier.semantics { contentDescription = sttOptionLabel(label) },
+                    selected = selected == code,
+                    onClick = { selected = code; viewModel.setSttEngine(code) },
+                )
                 Text(label)
             }
         }
@@ -359,20 +394,28 @@ private fun SttScreen(viewModel: AdminViewModel, app: VoiceAgentApplication) {
 
 @Composable
 private fun TtsScreen(viewModel: AdminViewModel, app: VoiceAgentApplication) {
-    var provider by remember { mutableStateOf(app.preferences.ttsProvider) }
-    var fallback by remember { mutableStateOf(app.preferences.ttsFallback) }
-    var endpoint by remember { mutableStateOf(app.preferences.lanTtsEndpoint) }
-    var timeout by remember { mutableStateOf(app.preferences.ttsTimeoutMs.toString()) }
+    var provider by rememberSaveable { mutableStateOf(app.preferences.ttsProvider) }
+    var fallback by rememberSaveable { mutableStateOf(app.preferences.ttsFallback) }
+    var endpoint by rememberSaveable { mutableStateOf(app.preferences.lanTtsEndpoint) }
+    var timeout by rememberSaveable { mutableStateOf(app.preferences.ttsTimeoutMs.toString()) }
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         listOf("recorded", "android", "lan", "sherpa", "silent").forEach { option ->
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                RadioButton(selected = provider == option, onClick = { provider = option })
+                RadioButton(
+                    modifier = Modifier.semantics { contentDescription = ttsProviderLabel(option) },
+                    selected = provider == option,
+                    onClick = { provider = option },
+                )
                 Text(option)
             }
         }
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Switch(checked = fallback, onCheckedChange = { fallback = it })
+            Switch(
+                modifier = Modifier.semantics { contentDescription = ttsFallbackSwitchLabel() },
+                checked = fallback,
+                onCheckedChange = { fallback = it },
+            )
             Text(" Fall back to local recordings")
         }
         OutlinedTextField(endpoint, { endpoint = it }, label = { Text("Optional LAN TTS URL") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -387,18 +430,25 @@ private fun ModelsScreen(viewModel: AdminViewModel, app: VoiceAgentApplication) 
     val progress by viewModel.modelProgress.collectAsStateWithLifecycle()
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         listOf("pl" to "Polish (Vosk small)", "en" to "English US (Vosk small)").forEach { (language, label) ->
-            val installed = remember(language, progress[language]) {
+            val progressText = progress[language]
+            val installed = remember(language, progressText) {
                 SpeechModelManager.isInstalled(app, language)
             }
+            val failure = progressText?.takeIf { it.startsWith("failed:") }
+            val downloading = progressText != null && failure == null &&
+                progressText != "installed" && progressText != "Not installed"
             Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text(label)
                     Text(
-                        if (installed) "Installed" else (progress[language] ?: "Not installed"),
+                        if (installed) "Installed" else (progressText ?: "Not installed"),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { viewModel.installModel(language) }) { Text("Install") }
+                        Button(
+                            onClick = { viewModel.installModel(language) },
+                            enabled = installAction(downloading, failure).enabled,
+                        ) { Text("Install") }
                         OutlinedButton(onClick = { viewModel.deleteModel(language) }, enabled = installed) { Text("Delete") }
                     }
                 }
@@ -438,6 +488,8 @@ private fun SecurityScreen(viewModel: AdminViewModel, app: VoiceAgentApplication
             BiometricManager.Authenticators.BIOMETRIC_STRONG,
         ) == BiometricManager.BIOMETRIC_SUCCESS
     }
+    // The raw "enabled" flag is persisted as-is; only this derived value reflects reality.
+    val pinConfigured = AdminGuard.isConfigured(app.preferences)
 
     Column {
         OutlinedTextField(
@@ -453,9 +505,18 @@ private fun SecurityScreen(viewModel: AdminViewModel, app: VoiceAgentApplication
             ),
         )
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Switch(checked = biometric && biometricAvailable, onCheckedChange = { biometric = it }, enabled = biometricAvailable)
+            Switch(
+                modifier = Modifier.semantics { contentDescription = biometricSwitchLabel() },
+                checked = effectiveBiometricEnabled(biometricAvailable, biometric, pinConfigured),
+                onCheckedChange = { biometric = it },
+                enabled = biometricAvailable,
+            )
             Text(" Unlock with biometrics")
         }
+        Text(
+            biometricUnlockStatus(biometricAvailable, biometric, pinConfigured),
+            style = MaterialTheme.typography.bodySmall,
+        )
         Spacer8()
         Button(onClick = { viewModel.savePin(pin, biometric) }) { Text("Save PIN") }
         OutlinedButton(onClick = {
