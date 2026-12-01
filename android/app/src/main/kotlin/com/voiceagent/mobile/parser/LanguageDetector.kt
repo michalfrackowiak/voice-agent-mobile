@@ -41,12 +41,15 @@ object LanguageDetector {
         // Bare answers at the confirmation step carry no other markers. Without these, "tak" or
         // "nie" under an English tag (or "yes" or "nope" under a Polish tag) fell back to the
         // wrong language.
-        "tak", "nie", "potwierdzam",
+        "tak", "nie", "potwierdzam", "dobrze", "zgoda", "zgadzam", "oczywiscie",
     )
 
     private val ENGLISH_MARKERS = listOf(
         "would", "like", "book", "booking", "reservation", "room", "rooms", "from", "until",
         "adults", "adult", "child", "children", "nights", "night", "july", "double", "twin",
         "tomorrow", "today", "name", "phone", "parking", "breakfast", "yes", "nope", "confirm",
+        // Bare answers shared with the confirmation detector. "no" is deliberately absent: it is
+        // also a Polish word ("no, dobrze") and is scored as Polish by POLISH_MARKERS.
+        "okay", "ok", "yeah", "yep", "sure",
     )
 }

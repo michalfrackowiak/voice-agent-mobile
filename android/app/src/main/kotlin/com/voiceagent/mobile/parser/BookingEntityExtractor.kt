@@ -225,13 +225,13 @@ class BookingEntityExtractor {
 
     private companion object {
         val ADULTS = Regex(
-            "\\b(\\d{1,2})\\s*(?:adults?|doroslych|dorosli|dorosla|dorosle|osob doroslych)\\b",
+            "\\b(\\d{1,2})\\s*(?:of\\s+)?(?:adults?|doroslych|dorosli|dorosla|dorosle|osob doroslych)\\b",
         )
-        val GENERIC_GUESTS = Regex("\\b(?:dla|for)\\s+(\\d{1,2})\\s*(?:osob|gosci|people|guests?|persons?)\\b")
+        val GENERIC_GUESTS = Regex("\\b(?:dla|for)\\s+(\\d{1,2})\\s*(?:of\\s+)?(?:osob|gosci|people|guests?|persons?)\\b")
         // The Polish instrumental forms follow a number ("z 1 dzieckiem", "z 2 dziećmi");
         // without them the implicit-zero heuristic below silently drops the children.
         val CHILDREN = Regex(
-            "\\b(\\d{1,2})\\s*(?:children|child|kids?|dzieci|dziecka|dziecko|dzieckiem|dziecmi)\\b",
+            "\\b(\\d{1,2})\\s*(?:of\\s+)?(?:children|child|kids?|dzieci|dziecka|dziecko|dzieckiem|dziecmi)\\b",
         )
         val CHILD_SINGULAR = Regex("\\b(?:z dzieckiem|with (?:a|one) child|with (?:a|one) kid)\\b")
         // These phrasings still contain a child noun, so the implicit-zero heuristic is suppressed.
@@ -277,7 +277,7 @@ class BookingEntityExtractor {
         private val ROOM_TYPE_PATTERN = ROOM_TYPE_ALIASES.keys
             .sortedByDescending { it.length }
             .joinToString("|") { Regex.escape(it) }
-        val ROOM_COUNT = Regex("\\b(\\d{1,2})\\s*(?:rooms?|pokoi|pokoje|pokoju|pokoj)\\b")
+        val ROOM_COUNT = Regex("\\b(\\d{1,2})\\s*(?:of\\s+)?(?:rooms?|pokoi|pokoje|pokoju|pokoj)\\b")
         val ROOM_TYPE_COUNT = Regex("\\b(\\d{1,2})\\s+($ROOM_TYPE_PATTERN)\\b")
         val ROOM_TYPE = Regex("\\b(?:$ROOM_TYPE_PATTERN)\\b")
         val NEGATED_VALUE_PREFIX = Regex(

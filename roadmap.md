@@ -304,7 +304,7 @@ The progress log above is complete. The following work is intentionally outside 
 - **Device-only validation (real hardware required):** two-way Telecom/carrier call audio and default-dialer integration, on-device Vosk accuracy for Polish and English in realistic noise, low-memory trimming and process-restart recovery during a live call, and manual audibility of confirmation/notification tones. The emulator cannot validate carrier call behavior.
 - **Distribution readiness:** the current signed `app-release.apk` uses a local self-signed development key configured through `android/local.properties`. Replace it with a production keystore (and produce an AAB if publishing) before any distribution. No deploy or publish has been performed.
 - **Deferred low-confidence candidates:** narrowly scoped behaviors already triaged out stay unchanged unless a new high-confidence defect is confirmed by a failing JVM regression; re-open them only with a deterministic reproduction, using the same red-first workflow as the entries above.
-- **Verification baseline for the current tree:** `:app:lintDebug` reports 0 errors / 17 warnings / 1 hint; `:app:testDebugUnitTest` passes 399/399 across 35 suites; `:app:assembleDebug` and `:app:assembleRelease` succeed, and the signed release APK is verified with `apksigner verify --print-certs`. The 399-test count includes the Iteration 2 regressions below.
+- **Verification baseline for the current tree:** `:app:lintDebug` reports 0 errors / 17 warnings / 1 hint; `:app:testDebugUnitTest` passes 408/408 across 35 suites; `:app:assembleDebug` and `:app:assembleRelease` succeed, and the signed release APK is verified with `apksigner verify --print-certs`. The 408-test count includes the Iteration 2 and Iteration 3 regressions below.
 
 ### Validation pass (2026-11-29)
 
@@ -353,6 +353,34 @@ Confirmed out of scope (already fixed or intentionally deferred):
 ### Phase E — Close-out
 - [x] **E1 — Full verification:** `.\\gradlew.bat --rerun-tasks :app:lintDebug :app:testDebugUnitTest :app:assembleDebug` from `android/` passed in 2m59s: lint 0 errors / 17 warnings / 1 hint; 399/399 tests across 35 suites, 0 failures/errors/skips; `app-debug.apk` produced (85,442,363 bytes). Baseline above updated from 387 to 399.
 - [x] **E2 — Documentation:** `docs/admin-panel.md`, `docs/persistence.md` and `README.md` updated for the changed behaviour; all checkboxes above carry evidence. No commit, push, PR, merge, install on a physical device, deploy or publish was performed.
+
+## Iteration 3 — red-first hardening pass (2026-12-01)
+
+Scope unchanged: offline-first, deterministic, on-device only; no backend, cloud LLM, cloud STT or
+required external service. Three read-only review subagents scanned parser/conversation,
+persistence/recovery and audio/TTS/telecom/shell code against the full roadmap; the audio/TTS/telecom
+review reported no new high-confidence deterministic pure-JVM defect. Findings below were fixed with
+red-first JVM regressions before production code, then verified with the full Gradle command. No
+commit, push, PR, merge, install on a physical device, deploy or publish was performed.
+
+### Phase A — Parser, intent and confirmation flow (pure JVM, red-first)
+
+- [x] **A1 — Availability "any"/"jakieś" treated as booking intent (red-first):** `BookingIntentDetectorTest` added "do you have any rooms for two nights" / "czy macie jakies pokoje na 2 noce" expecting `NEW_BOOKING` while keeping "any parking" as `INFORMATION`. In the targeted pre-fix run (`BookingIntentDetectorTest`, `BookingTextParserTest`, `BookingStateMachineTest`) the new cases failed, giving `91 tests completed, 5 failed`. Fix: `AVAILABILITY_PATTERN` now allows `any`/`jakies` determiners (`BookingIntentDetector.kt`).
+- [x] **A2 — Negated cancellation/change intents (red-first):** added `BookingIntentDetectorTest` case for "no i don t want to cancel i want to book a room" expecting `NEW_BOOKING` and preserving an unnegated cancel. Same RED run as A1. Fix: `intent()` uses `matchesUnnegated(...)` with the existing bounded negation prefix for `CANCELLATION_MARKERS` and `CHANGE_MARKERS`, so negated mentions do not trigger human takeover (`BookingIntentDetector.kt`).
+- [x] **A3 — Confirmation detail correction with "cancel" word (red-first):** added `BookingStateMachineTest` case where a confirmed pending session with `specialRequests=["breakfast"]` answers "Yes, but cancel the breakfast."; expected: not ended, not `HUMAN_TAKEOVER`, not confirmed. Same RED run as A1. Fix: `BookingStateMachine.handle()` treats `CONFIRMATION + CANCELLATION intent + parsed.slots.hasSlots()` as a detail correction, not a whole-call cancellation (`BookingStateMachine.kt`).
+- [x] **A4 — Bare answer language markers and "a couple of" counts (red-first):** added `BookingTextParserTest` cases for bare `dobrze/okay/yeah/yep` resolving language without relying on the tag, and for "a couple of nights/adults/rooms" extracting as 2. Same RED run as A1. Fix: `LanguageDetector` now scores `dobrze/zgoda/zgadzam/oczywiscie` and `okay/ok/yeah/yep/sure` (with `no` kept Polish-only); `DateParser.NIGHTS` and `BookingEntityExtractor` adult/generic/children/room count regexes accept an optional `of` connector (`LanguageDetector.kt`, `DateParser.kt`, `BookingEntityExtractor.kt`).
+
+### Phase B — Persistence/recovery invariants (pure JVM, red-first)
+
+- [x] **B1 — Locale-independent preference normalization (red-first):** added `PreferenceValuesTest` `normalization is locale independent` under `tr-TR`, asserting `DISABLED`/`VOSK`/`SILENT`/`RECORDED`/`EN_us` normalize correctly. Fix: `PreferenceValues.normalized()` uses `lowercase(Locale.ROOT)` (`PreferenceValues.kt`).
+- [x] **B2 — Confirmed recovery session requires count fields (red-first):** extended `CallRecoveryCoordinatorTest` "recovery decode rejects invalid confirmed sessions" with `adults=null` and `rooms=null` confirmed snapshots. Fix: `CallRecoveryCodec.decodeSession()` now requires non-null in-range `adults`, `children` and `rooms` for confirmed sessions, matching commit/backup invariants (`CallRecoveryCodec.kt`).
+- [x] **B3 — Backup call bookingReference cross-check (red-first):** added `PersistenceTest` "backup decode rejects call with booking reference owned by another call", where call `call_1` points to a booking owned by `call_2`. Fix: `BookingBackupCodec.decode()` validates that every non-null call `bookingReference` exists and belongs to the same `callId` (`BookingBackupCodec.kt`).
+- [x] **B4 — DAO confirmed-content invariants (red-first):** added `PersistenceTest` "changeStatus to confirmed rejects invalid confirmed booking content" and "commit rejects confirmed booking with invalid content". RED in a targeted run of `PreferenceValuesTest`, `CallRecoveryCoordinatorTest`, `PersistenceTest`: `107 tests completed, 2 failed` (`AssertionError` at `PersistenceTest.kt:1489` and `:1759`) before the DAO fix; the same run was green after fixes. Fix: `BookingDao` now validates confirmed booking content (counts, parseable ISO dates, `checkOut > checkIn`, nights agreeing with dates, non-blank valid guest identity) before reserving/inserting/confirming (`BookingDao.kt`). Two existing tests expecting `InsufficientCapacityException` for `rooms=0` were relaxed to accept the earlier `IllegalArgumentException` or `InsufficientCapacityException` because the observable behavior is unchanged: no reserve, no insert and no status change.
+
+### Phase C — Verification and close-out
+
+- [x] **C1 — Full verification:** `.\\gradlew.bat --rerun-tasks :app:lintDebug :app:testDebugUnitTest :app:assembleDebug` from `android/` passed: lint 0 errors / 17 warnings / 1 hint; 408/408 tests across 35 suites, 0 failures/errors/skips; debug APK built. Baseline above updated from 399 to 408.
+- [x] **C2 — Scope notes:** No audio/TTS/telecom/shell deterministic pure-JVM defect was confirmed by the review agent. No device-only checks, production keystore, deploy or publish were performed.
 
 Recommended architecture: Android-first, offline-capable
 

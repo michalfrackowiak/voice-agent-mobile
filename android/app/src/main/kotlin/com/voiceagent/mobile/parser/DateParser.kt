@@ -387,7 +387,9 @@ class DateParser {
                 "(?:\\s+(\\d{2,4})$NOT_A_NIGHT_COUNT)?\\b",
         )
         val NUMERIC_DATE = Regex("\\b(\\d{1,2})([./-])(\\d{1,2})(?:\\2(\\d{2,4}))?\\b")
-        val NIGHTS = Regex("\\b(\\d{1,2})\\s*(?:nights?|noce|noc|nocy|noci)\\b")
+        // "a couple of nights" normalizes to "a 2 of nights"; the optional "of" connector keeps
+        // the count attached to the noun instead of leaving the night unparsed.
+        val NIGHTS = Regex("\\b(\\d{1,2})\\s*(?:of\\s+)?(?:nights?|noce|noc|nocy|noci)\\b")
         val NEGATED_VALUE_PREFIX = Regex(
             "(?<!\\p{L})(?:not|no|nie|bez|zamiast|instead of|don t|do not|won t|would not|wouldn t|couldn t|shouldn t|isn t|aren t|wasn t|weren t|doesn t|didn t|hasn t|haven t|hadn t|mustn t|can t|without)" +
                 "(?:[\\s,;:-]+[a-z0-9]+){0,2}[\\s,;:-]*$",

@@ -107,13 +107,16 @@ Restore runs on a background thread, refreshes the cached booking count and logs
 crashing the app. Decoding happens before any delete, so an invalid backup leaves the database
 untouched.
 
-History rows are validated on decode, not just on field shape: every `H` row must reference a booking
-present in the same snapshot, and every non-null `fromStatus` must describe a transition permitted by
-`BookingStatusMachine` (the table above). A `null` `fromStatus` is the initial creation row and is
-exempt. Orphan references and impossible transitions are rejected with `IllegalArgumentException`, so
-a hand-edited plaintext backup cannot inject false audit history. `VBACKUP2` applies the same check
-after decryption and reports the specific integrity failure rather than a generic passphrase error;
-decrypt and format failures still report the generic message.
+Backup integrity is validated on decode, not just on field shape. Every history row must reference a
+booking present in the same snapshot, and every non-null `fromStatus` must describe a transition
+permitted by `BookingStatusMachine` (the table above); a `null` `fromStatus` initial creation row is
+exempt. Every call `bookingReference` must point to a booking in the same snapshot that belongs to
+the same `callId`. Confirmed bookings must also satisfy content invariants (valid date range, nights
+matching the dates, in-range counts, and a non-blank valid guest identity). Orphan references,
+impossible transitions and invalid confirmed content are rejected with `IllegalArgumentException`, so
+a hand-edited plaintext backup cannot inject false audit history or an unbackuppable confirmed row.
+`VBACKUP2` applies the same checks after decryption and reports the specific integrity failure rather
+than a generic passphrase error; decrypt and format failures still report the generic message.
 
 ## Corrupt database handling
 

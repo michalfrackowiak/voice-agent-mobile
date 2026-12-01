@@ -5,9 +5,12 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import com.voiceagent.mobile.parser.PhoneRules
 import com.voiceagent.mobile.persistence.core.BookingStatusMachine
 import com.voiceagent.mobile.persistence.core.InsufficientCapacityException
 import com.voiceagent.mobile.persistence.core.RoomInventoryAllocator
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 class NoSuchBookingException(reference: String) : IllegalArgumentException("booking not found: $reference")
 
@@ -127,6 +130,25 @@ abstract class BookingDao {
     @Query("DELETE FROM room_inventory")
     abstract fun deleteInventory()
 
+    private fun requireConfirmedContent(booking: BookingEntity) {
+        require(booking.nights >= 1) { "confirmed booking has invalid nights" }
+        require(booking.adults in 1..10) { "confirmed booking has invalid adults" }
+        require(booking.children in 0..10) { "confirmed booking has invalid children" }
+        require(booking.rooms in 1..10) { "confirmed booking has invalid rooms" }
+        val checkIn = runCatching { LocalDate.parse(booking.checkIn) }.getOrNull()
+            ?: throw IllegalArgumentException("confirmed booking has invalid dates")
+        val checkOut = runCatching { LocalDate.parse(booking.checkOut) }.getOrNull()
+            ?: throw IllegalArgumentException("confirmed booking has invalid dates")
+        require(checkOut.isAfter(checkIn)) { "confirmed booking has invalid dates" }
+        val actualNights = ChronoUnit.DAYS.between(checkIn, checkOut).toInt()
+        require(booking.nights == actualNights) { "confirmed booking nights disagree with dates" }
+        val name = booking.guestName
+        val phone = booking.phoneNumber
+        require(!name.isNullOrBlank() && !phone.isNullOrBlank() && PhoneRules.isValid(phone)) {
+            "confirmed booking has invalid guest identity"
+        }
+    }
+
     /**
      * Insert first so a duplicate reference aborts before capacity is reserved. Any exception
      * escapes the transaction so Room rolls back both the insert and the inventory decrement.
@@ -154,6 +176,7 @@ abstract class BookingDao {
         } else {
             booking.copy(roomType = effectiveRoomType)
         }
+        requireConfirmedContent(normalizedBooking)
         insertBooking(normalizedBooking)
         if (reserve(effectiveRoomType, rooms, now) != 1) {
             throw InsufficientCapacityException("no capacity for $effectiveRoomType")
@@ -181,6 +204,7 @@ abstract class BookingDao {
         if (to == BookingStatus.CONFIRMED) {
             val booking = allBookings().firstOrNull { it.reference == reference }
                 ?: throw NoSuchBookingException(reference)
+            requireConfirmedContent(booking)
             if (!booking.inventoryChecked) {
                 val effectiveRoomType = RoomInventoryAllocator.effectiveType(booking.roomType)
                 if (effectiveRoomType.isBlank() || booking.rooms <= 0) {
