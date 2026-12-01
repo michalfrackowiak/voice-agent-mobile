@@ -107,6 +107,14 @@ Restore runs on a background thread, refreshes the cached booking count and logs
 crashing the app. Decoding happens before any delete, so an invalid backup leaves the database
 untouched.
 
+History rows are validated on decode, not just on field shape: every `H` row must reference a booking
+present in the same snapshot, and every non-null `fromStatus` must describe a transition permitted by
+`BookingStatusMachine` (the table above). A `null` `fromStatus` is the initial creation row and is
+exempt. Orphan references and impossible transitions are rejected with `IllegalArgumentException`, so
+a hand-edited plaintext backup cannot inject false audit history. `VBACKUP2` applies the same check
+after decryption and reports the specific integrity failure rather than a generic passphrase error;
+decrypt and format failures still report the generic message.
+
 ## Corrupt database handling
 
 `BookingDatabase.openSafely(context)` reads the database once at startup on an IO worker, even when

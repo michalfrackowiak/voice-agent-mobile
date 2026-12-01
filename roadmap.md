@@ -304,7 +304,7 @@ The progress log above is complete. The following work is intentionally outside 
 - **Device-only validation (real hardware required):** two-way Telecom/carrier call audio and default-dialer integration, on-device Vosk accuracy for Polish and English in realistic noise, low-memory trimming and process-restart recovery during a live call, and manual audibility of confirmation/notification tones. The emulator cannot validate carrier call behavior.
 - **Distribution readiness:** the current signed `app-release.apk` uses a local self-signed development key configured through `android/local.properties`. Replace it with a production keystore (and produce an AAB if publishing) before any distribution. No deploy or publish has been performed.
 - **Deferred low-confidence candidates:** narrowly scoped behaviors already triaged out stay unchanged unless a new high-confidence defect is confirmed by a failing JVM regression; re-open them only with a deterministic reproduction, using the same red-first workflow as the entries above.
-- **Verification baseline for the current tree:** `:app:lintDebug` reports 0 errors / 17 warnings / 1 hint; `:app:testDebugUnitTest` passes 387/387 across 35 suites; `:app:assembleDebug` and `:app:assembleRelease` succeed, and the signed release APK is verified with `apksigner verify --print-certs`.
+- **Verification baseline for the current tree:** `:app:lintDebug` reports 0 errors / 17 warnings / 1 hint; `:app:testDebugUnitTest` passes 399/399 across 35 suites; `:app:assembleDebug` and `:app:assembleRelease` succeed, and the signed release APK is verified with `apksigner verify --print-certs`. The 399-test count includes the Iteration 2 regressions below.
 
 ### Validation pass (2026-11-29)
 
@@ -313,9 +313,46 @@ A follow-up pass re-checked every item above with read-only subagents:
 - **Device-only checks:** audited the Telecom `InCallService`/dialer-role path, Vosk model loading, trim/restart recovery and tone generation. None can be validated here: the emulator has no carrier call or telephony audio device, no PL/EN Vosk models or labeled noise corpus, no live call to redeliver after force-stop, and tone audibility is subjective. Only state-mutating partial checks remain, so no code change was made.
 - **Distribution readiness:** `:app:assembleRelease :app:bundleRelease` succeeded. The APK is verified with `apksigner verify --print-certs`; the AAB is verified with `jarsigner -verify`, and both carry the same certificate SHA-256 `1751a716...f3e5`. This is still the local development key; a production keystore remains mandatory before any distribution. `docs/release.md` now documents the AAB verification step.
 - **Deferred candidates:** reviewed the deterministic parsers, state machine, backup/recovery codecs, database recovery classification, DTMF, PCM and TTS generation-token logic. No new high-confidence, JVM-reproducible defect was found, so no red-first regression or production change was made.
-- **Baseline:** `:app:lintDebug :app:testDebugUnitTest :app:assembleDebug` was re-run and matched exactly: 0 errors / 17 warnings / 1 hint; 387/387 tests across 35 suites, 0 failures/errors/skips.
+- **Baseline:** `:app:lintDebug :app:testDebugUnitTest :app:assembleDebug` was re-run and matched exactly: 0 errors / 17 warnings / 1 hint; 399/399 tests across 35 suites, 0 failures/errors/skips (including the Iteration 2 regressions).
 
 Build outputs are gitignored; no device install, deploy or publish was performed.
+
+## Iteration 2 — improvement plan (2026-11-30, completed 2026-12-01)
+
+All entries above remain complete. Scope was unchanged: offline-first, deterministic, on-device only;
+no backend, cloud LLM, cloud STT or required external service. Every deterministic change used the
+red-first workflow (failing JVM regression before production code). The full verification command was
+re-run before any checkbox below was marked complete. No deploy or publish.
+
+Confirmed out of scope (already fixed or intentionally deferred):
+- Numeric input clamping — already fixed by `PreferenceValues` and status read-back (`roadmap.md:30`).
+- Repeated-message timer — no periodic announcement exists; all tickers are lifecycle-scoped.
+- The deferred low-confidence candidates in `Next steps and remaining validation` — reopen only with a new deterministic reproduction.
+
+### Phase A — Backup restore integrity (pure JVM, red-first)
+- [x] **A1 — Failing regression:** added three `PersistenceTest` cases: orphan history reference, `CONFIRMED -> PENDING` transition, and a valid-history control. RED was `79 tests completed, 2 failed` with `AssertionError` at `PersistenceTest.kt:474` and `:498`; the control passed.
+- [x] **A2 — Production fix:** `BookingBackupCodec.decode()` now validates every history reference against the decoded booking set and every non-null `fromStatus` transition against `BookingStatusMachine.allowed()` (`BookingBackupCodec.kt:71-84`); `fromStatus = null` remains the exempt initial-creation row. `decodeSecure()` inherits the check after GCM decryption.
+- [x] **A3 — Review and verification:** reviewer agents were initially blocked by a usage limit; a later independent reviewer found a misleading secure-backup error message. RED-first regression `80 tests completed, 1 failed` (`PersistenceTest.kt:526`) preceded the fix that now propagates validation `IllegalArgumentException` while still masking only decrypt/format failures. Final targeted `PersistenceTest`: 80/80.
+
+### Phase B — Main console correctness and ticker cost
+- [x] **B1 — Install disabled during download (red-first):** pure `InstallAction`/`installAction()` in `MainControlLabels.kt`; RED was unresolved-reference compile errors in `MainControlLabelsTest`. Both `MainActivity` and `AdminApp` Install buttons now disable during a download; a duplicate tap no longer wipes the first download's progress label. `SpeechModelManager.isDownloading()` also rebinds state after rotation and guards against posting progress into a destroyed Activity; `AdminViewModel.installModel()` returns early for a language already downloading.
+- [x] **B2 — Language display names (red-first):** pure `languageDisplayName()` (`pl -> "Polish"`, `en -> "English"`, unknown codes verbatim); RED was unresolved references in `MainControlLabelsTest`. Applied in main-console labels/download messages/status, the admin language screen, `AdminViewModel` messages/status lines and `RecognitionPipeline` STT status. `MainControlLabelsTest`: 7/7.
+- [x] **B3 — Stop per-second disk scans:** `@Volatile` `cachedModelInstalled`/`cachedRecordings` are refreshed in `onCreate`, `onResume`, language toggle, install start/completion and TTS provider change; the 1-second ticker reads only the cache. Visible labels and cadence are unchanged.
+- [x] **B4 — Review and verification:** independent reviewer confirmed correct string placeholders and cache refresh points; its rotation/duplicate-tap findings were fixed as recorded in B1. Full verification green.
+
+### Phase C — Admin usability and accessibility
+- [x] **C1 — Effective biometric value (red-first):** `AdminUiHelpers.effectiveBiometricEnabled()` and `biometricUnlockStatus()` cover all eight `(available, enabled, pinConfigured)` combinations; RED was unresolved references in `AdminPanelTest`. Security now shows "Biometric unlock: active / unavailable / off" and the switch reflects the effective value; the raw preference is still persisted unchanged.
+- [x] **C2 — Accessible control names (red-first label helpers):** eight pure label helpers tested in `AdminPanelTest`; `contentDescription` semantics added to language/STT/TTS radios, fallback and biometric switches, and `-`/`+`/`Remove` capacity buttons (each naming the room type). Visible text unchanged. `AdminPanelTest`: 16/16. No Compose UI-test dependency was added, so semantics attachment is compile-verified, not tree-tested.
+- [x] **C3 — Rotation persistence:** non-secret drafts/selections (tab, hotel profile, inventory draft, cancellation reason, language, retry limit, STT/TTS selections, endpoint/timeout) use `rememberSaveable`. Reviewer finding applied: backup/restore text, both backup passphrases, the admin PIN and unlock state remain `remember` — secrets and guest PII are never written to the saved-state bundle.
+- [x] **C4 — Review and verification:** independent reviewer found the secret-handling and biometric-toggle inconsistencies; both fixed. Full verification green.
+
+### Phase D — Dark mode
+- [x] **D1 — System-following theme:** new `values-night/themes.xml` overrides only `Theme.VoiceAgent` with `Theme.Material.NoActionBar`, reusing the qualifier-aware colour resources and `@bool/light_bars`. `AdminActivity` builds `lightColorScheme`/`darkColorScheme` from `isSystemInDarkTheme()` matching `values`/`values-night` colours; no in-app toggle, AppCompat or new dependency.
+- [x] **D2 — Verification:** reviewer confirmed valid resource merging, imports and readable contrast. Full verification green. Emulator visual screenshots could not be completed: the AVD's `system_server` crash-looped during launch (`Broken pipe` / `Transport endpoint is not connected`); this is an environment limitation, not a code failure. Light/night appearance on a stable device remains a manual checklist item.
+
+### Phase E — Close-out
+- [x] **E1 — Full verification:** `.\\gradlew.bat --rerun-tasks :app:lintDebug :app:testDebugUnitTest :app:assembleDebug` from `android/` passed in 2m59s: lint 0 errors / 17 warnings / 1 hint; 399/399 tests across 35 suites, 0 failures/errors/skips; `app-debug.apk` produced (85,442,363 bytes). Baseline above updated from 387 to 399.
+- [x] **E2 — Documentation:** `docs/admin-panel.md`, `docs/persistence.md` and `README.md` updated for the changed behaviour; all checkboxes above carry evidence. No commit, push, PR, merge, install on a physical device, deploy or publish was performed.
 
 Recommended architecture: Android-first, offline-capable
 

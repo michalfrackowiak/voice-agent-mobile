@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.voiceagent.mobile.VoiceAgentApplication
 import com.voiceagent.mobile.admin.security.AdminGuard
+import com.voiceagent.mobile.languageDisplayName
 import com.voiceagent.mobile.diagnostics.DiagnosticEntry
 import com.voiceagent.mobile.diagnostics.DiagnosticsLog
 import com.voiceagent.mobile.persistence.BookingStatus
@@ -187,6 +188,9 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun installModel(language: String) = viewModelScope.launch(Dispatchers.IO) {
+        // A second tap before the disabled button redraws must not overwrite the first
+        // download's progress with the manager's in-progress guard error.
+        if (SpeechModelManager.isDownloading(language)) return@launch
         _modelProgress.value = _modelProgress.value + (language to "starting...")
         runCatching {
             SpeechModelManager.download(app, language) { downloaded, total ->
@@ -195,19 +199,19 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             }
         }.onSuccess {
             _modelProgress.value = _modelProgress.value + (language to "installed")
-            _message.value = "$language model installed"
+            _message.value = "${languageDisplayName(language)} model installed"
             // A call that started before the model existed had STT disabled; resume it now.
             RecognitionPipeline.onModelInstalled(language)
         }.onFailure {
             _modelProgress.value = _modelProgress.value + (language to "failed: ${it.message}")
-            _message.value = "$language model install failed"
+            _message.value = "${languageDisplayName(language)} model install failed"
         }
     }
 
     fun deleteModel(language: String) = viewModelScope.launch(Dispatchers.IO) {
         SpeechModelManager.delete(app, language)
         _modelProgress.value = markModelRemoved(_modelProgress.value, language)
-        _message.value = "$language model removed"
+        _message.value = "${languageDisplayName(language)} model removed"
     }
 
     fun savePin(pin: String, biometric: Boolean): Boolean {
@@ -229,7 +233,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
     fun statusLines(): List<String> = listOf(
         "Hotel: ${preferences.hotelName}",
-        "Language: ${preferences.language}",
+        "Language: ${languageDisplayName(preferences.language)}",
         "STT: ${com.voiceagent.mobile.speech.RecognitionPipeline.status}",
         "STT engine: ${preferences.sttEngine}",
         "TTS: ${app.ttsRouter.status} (${preferences.ttsProvider})",

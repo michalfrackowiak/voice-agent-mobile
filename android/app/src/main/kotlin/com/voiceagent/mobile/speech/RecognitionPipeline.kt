@@ -5,6 +5,7 @@ import android.content.Context
 import com.voiceagent.mobile.audio.VoiceActivityDetector
 import com.voiceagent.mobile.config.AppPreferences
 import com.voiceagent.mobile.diagnostics.FailurePolicy
+import com.voiceagent.mobile.languageDisplayName
 import com.voiceagent.mobile.telecom.VoiceAgentEvent
 import com.voiceagent.mobile.telecom.VoiceAgentEventBus
 import java.util.concurrent.Executors
@@ -59,7 +60,7 @@ object RecognitionPipeline : VoiceAgentEventBus.Listener {
         status = if (selected == "disabled") {
             "STT disabled by admin"
         } else {
-            "ready (${preferences.language} model not loaded)"
+            "ready (${languageDisplayName(preferences.language)} model not loaded)"
         }
         // A settings change must not leave an ongoing call deaf. start() runs after the queued
         // release on the single worker and also handles disabled/missing-model states.
@@ -88,14 +89,14 @@ object RecognitionPipeline : VoiceAgentEventBus.Listener {
             if (engine === DisabledSttEngine) return@execute
             if (engine.isReady && warmedLanguage == targetLanguage) return@execute
             if (!SpeechModelManager.isInstalled(appContext, targetLanguage)) {
-                status = "$targetLanguage model missing - install it from the admin panel"
+                status = "${languageDisplayName(targetLanguage)} model missing - install it from the admin panel"
                 return@execute
             }
-            status = "warming up $targetLanguage model..."
+            status = "warming up ${languageDisplayName(targetLanguage)} model..."
             runCatching {
                 engine.initialize(targetLanguage, SpeechModelManager.modelPath(appContext, targetLanguage))
                 warmedLanguage = targetLanguage
-                status = "$targetLanguage model ready"
+                status = "${languageDisplayName(targetLanguage)} model ready"
             }.onFailure {
                 status = "model load failed: ${it.message ?: it.javaClass.simpleName}"
             }
@@ -128,12 +129,12 @@ object RecognitionPipeline : VoiceAgentEventBus.Listener {
                 engine.reset()
                 vad.reset()
                 lastPartial = null
-                status = "$language model ready"
+                status = "${languageDisplayName(language)} model ready"
                 return@execute
             }
-            status = "loading $language model..."
+            status = "loading ${languageDisplayName(language)} model..."
             if (!SpeechModelManager.isInstalled(appContext, language)) {
-                status = "$language model missing - install it from the admin panel"
+                status = "${languageDisplayName(language)} model missing - install it from the admin panel"
                 active = false
                 return@execute
             }
@@ -143,7 +144,7 @@ object RecognitionPipeline : VoiceAgentEventBus.Listener {
                 engine.reset()
                 vad.reset()
                 lastPartial = null
-                status = "$language model ready"
+                status = "${languageDisplayName(language)} model ready"
             }.onFailure {
                 status = "model load failed: ${it.message ?: it.javaClass.simpleName}"
                 active = false

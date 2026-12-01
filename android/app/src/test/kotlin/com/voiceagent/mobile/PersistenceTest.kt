@@ -454,6 +454,102 @@ class PersistenceTest {
     }
 
     @Test
+    fun `backup decode rejects history referencing unknown booking`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(
+                bookings = listOf(sampleBooking()),
+                inventory = listOf(RoomInventoryRecord("double", 2, 1, 1L)),
+                history = listOf(
+                    BookingStatusChange(
+                        bookingReference = "VA-20261201-00000099",
+                        fromStatus = null,
+                        toStatus = BookingStatus.CONFIRMED,
+                        reason = "confirmed",
+                        changedAt = 1_500L,
+                    ),
+                ),
+            ),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `backup decode rejects forbidden history status transition`() {
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(
+                bookings = listOf(sampleBooking()),
+                inventory = listOf(RoomInventoryRecord("double", 2, 1, 1L)),
+                history = listOf(
+                    BookingStatusChange(
+                        bookingReference = "VA-20261122-00000001",
+                        fromStatus = BookingStatus.CONFIRMED,
+                        toStatus = BookingStatus.PENDING,
+                        reason = "reopened",
+                        changedAt = 1_600L,
+                    ),
+                ),
+            ),
+        )
+
+        assertTrue(
+            runCatching { BookingBackupCodec.decode(backup) }
+                .exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
+    fun `secure backup inherits history validation and reports the integrity failure`() {
+        val backup = BookingBackupCodec.encodeSecure(
+            PersistenceSnapshot(
+                bookings = listOf(sampleBooking()),
+                inventory = listOf(RoomInventoryRecord("double", 2, 1, 1L)),
+                history = listOf(
+                    BookingStatusChange(
+                        bookingReference = "VA-20261122-00000001",
+                        fromStatus = BookingStatus.CONFIRMED,
+                        toStatus = BookingStatus.PENDING,
+                        reason = "reopened",
+                        changedAt = 1_600L,
+                    ),
+                ),
+            ),
+            "correct horse",
+        )
+
+        val error = runCatching { BookingBackupCodec.decodeSecure(backup, "correct horse") }
+            .exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertTrue(
+            "expected the integrity failure, got: ${error?.message}",
+            error?.message?.contains("history transition not allowed") == true,
+        )
+    }
+
+    @Test
+    fun `backup decode accepts history with known booking and allowed transition`() {
+        val change = BookingStatusChange(
+            bookingReference = "VA-20261122-00000001",
+            fromStatus = null,
+            toStatus = BookingStatus.CONFIRMED,
+            reason = "confirmed by caller",
+            changedAt = 1_500L,
+        )
+        val backup = BookingBackupCodec.encode(
+            PersistenceSnapshot(
+                bookings = listOf(sampleBooking()),
+                inventory = listOf(RoomInventoryRecord("double", 2, 1, 1L)),
+                history = listOf(change),
+            ),
+        )
+
+        assertEquals(listOf(change), BookingBackupCodec.decode(backup).history)
+    }
+
+    @Test
     fun `backup decode rejects duplicate booking call id`() {
         val backup = BookingBackupCodec.encode(
             PersistenceSnapshot(

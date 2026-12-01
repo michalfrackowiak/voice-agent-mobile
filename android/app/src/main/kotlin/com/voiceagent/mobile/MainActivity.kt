@@ -50,6 +50,10 @@ class MainActivity : Activity() {
     @Volatile private var needsWifi = false
     @Volatile private var downloadingModel = false
     @Volatile private var modelFailure: String? = null
+    // Disk-backed values are refreshed only when a relevant change happens; the ticker reads
+    // these snapshots instead of rescanning the model directory and phrase files every second.
+    @Volatile private var cachedModelInstalled = false
+    @Volatile private var cachedRecordings = 0
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -62,6 +66,9 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         controller = CallCommandController(this)
         preferences = AppPreferences(this)
+        // A download started before a rotation is still owned by the process-wide manager.
+        downloadingModel = SpeechModelManager.isDownloading(preferences.language)
+        refreshCachedStatus()
         setContentView(buildUi())
         intent.data?.schemeSpecificPart?.takeIf { it.isNotBlank() }?.let { numberInput.setText(it) }
     }
@@ -76,6 +83,9 @@ class MainActivity : Activity() {
                 lastSyncedLanEndpoint = synced
             }
         }
+        // Another screen (e.g. admin) may have changed the language or a model while paused.
+        downloadingModel = SpeechModelManager.isDownloading(preferences.language)
+        refreshCachedStatus()
         handler.post(ticker)
         Thread {
             val result = ShellLauncher.ensureRunning(applicationContext)
@@ -120,6 +130,7 @@ class MainActivity : Activity() {
             app.reconfigureStt()
             app.warmUpTts()
             modelFailure = null
+            refreshCachedStatus()
             refreshControlLabels()
         }
         column.addView(languageButton)
@@ -180,22 +191,34 @@ class MainActivity : Activity() {
     }
 
     private fun installModel() {
+        // A second tap can arrive before the disabled button is redrawn; keep the first download
+        // and its progress label intact instead of surfacing the backend's in-progress guard.
+        // The manager check also covers a download begun by a previous Activity instance.
+        if (downloadingModel || SpeechModelManager.isDownloading(preferences.language)) return
         val language = preferences.language
+        val displayLanguage = languageDisplayName(language)
         modelFailure = null
         downloadingModel = true
-        modelButton.text = getString(R.string.main_downloading_model, language)
+        modelButton.isEnabled = installAction(downloading = true, failure = null).enabled
+        modelButton.text = getString(R.string.main_downloading_model, displayLanguage)
+        refreshCachedStatus()
         Thread {
             val result = runCatching {
                 SpeechModelManager.download(applicationContext, language) { downloaded, total ->
                     val percent = if (total > 0) getString(R.string.main_download_percent, downloaded * 100 / total) else ""
                     runOnUiThread {
-                        modelButton.text = getString(R.string.main_downloading_model_progress, language, percent)
+                        // Rotation destroys the view that posted this callback; never mutate it.
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        modelButton.text = getString(R.string.main_downloading_model_progress, displayLanguage, percent)
                     }
                 }
             }
             if (result.isSuccess) RecognitionPipeline.onModelInstalled(language)
+            refreshCachedStatus()
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 downloadingModel = false
+                modelButton.isEnabled = installAction(downloadingModel, modelFailure).enabled
                 if (result.isSuccess) {
                     modelFailure = null
                     modelButton.text = getString(R.string.main_model_installed)
@@ -214,6 +237,7 @@ class MainActivity : Activity() {
         val current = providers.indexOf(preferences.ttsProvider).coerceAtLeast(0)
         val next = providers[(current + 1) % providers.size]
         preferences.ttsProvider = next
+        refreshCachedStatus()
         refreshControlLabels()
         applyTtsSettings()
     }
@@ -244,11 +268,18 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    /** Refresh the disk-backed snapshots. Called on relevant changes, never from the ticker. */
+    private fun refreshCachedStatus() {
+        val language = preferences.language
+        cachedModelInstalled = SpeechModelManager.status(this, language).installed
+        cachedRecordings = PrerecordedTtsEngine.installedCount(this, language)
+    }
+
     private fun currentControlLabels(): MainControlLabels = formatMainControlLabels(
         language = preferences.language,
         ttsProvider = preferences.ttsProvider,
         ttsFallback = preferences.ttsFallback,
-        languageLabel = { getString(R.string.main_language, it) },
+        languageLabel = { getString(R.string.main_language, languageDisplayName(it)) },
         ttsLabel = { getString(R.string.main_tts, it) },
         fallbackLabel = { getString(R.string.main_tts_fallback, it) },
         onText = getString(R.string.main_tts_on),
@@ -258,15 +289,16 @@ class MainActivity : Activity() {
     private fun modelLabel(currentLabel: String): String = refreshedModelLabel(
         downloading = downloadingModel,
         currentLabel = currentLabel,
-        installed = SpeechModelManager.status(this, preferences.language).installed,
+        installed = cachedModelInstalled,
         installedText = getString(R.string.main_model_installed),
         missingText = getString(R.string.main_install_stt_model),
-        failure = modelFailure,
+        failure = installAction(downloadingModel, modelFailure).label,
     )
 
     private fun refreshControlLabels() {
         val labels = currentControlLabels()
         languageButton.text = labels.language
+        modelButton.isEnabled = installAction(downloadingModel, modelFailure).enabled
         modelButton.text = modelLabel(modelButton.text.toString())
         ttsButton.text = labels.tts
         ttsFallbackButton.text = labels.ttsFallback
@@ -277,11 +309,11 @@ class MainActivity : Activity() {
         val defaultDialer = getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_DIALER)
         val agent = CallAudioBridge.agent
         val language = preferences.language
-        val model = SpeechModelManager.status(this, language)
+        val modelInstalled = cachedModelInstalled
         val app = application as VoiceAgentApplication
         val booking = app.bookingAgent.session
         val tts = app.ttsRouter
-        val recordings = PrerecordedTtsEngine.installedCount(this, language)
+        val recordings = cachedRecordings
         val recordingTotal = TtsPhraseCatalog.entries(language).size
         statusText.text = buildString {
             appendLine("Standalone voice agent - offline feasibility console")
@@ -291,7 +323,7 @@ class MainActivity : Activity() {
             if (needsWifi) appendLine("Wireless debugging setup needs Wi-Fi.")
             appendLine()
             appendLine("STT: ${RecognitionPipeline.status}")
-            appendLine("$language model installed: ${if (model.installed) "yes" else "no"}")
+            appendLine("${languageDisplayName(language)} model installed: ${if (modelInstalled) "yes" else "no"}")
             appendLine("Partial transcript: ${RecognitionPipeline.lastPartial.orEmpty()}")
             appendLine()
             appendLine("Booking state: ${booking.state} (confirmed: ${booking.confirmed})")

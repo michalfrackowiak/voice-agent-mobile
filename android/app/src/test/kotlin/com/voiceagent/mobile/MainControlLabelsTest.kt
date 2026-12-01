@@ -118,6 +118,66 @@ class MainControlLabelsTest {
     }
 
     @Test
+    fun `install action is disabled during download and drops a duplicate-tap failure`() {
+        val downloading = installAction(downloading = true, failure = null)
+        assertEquals(false, downloading.enabled)
+        assertEquals(null, downloading.label)
+
+        // The backend guard rejects the second tap; that error must not override the first
+        // download's progress label or re-enable the button mid-download.
+        val duplicateTap = installAction(
+            downloading = true,
+            failure = "Install STT model (failed: pl model download already in progress)",
+        )
+        assertEquals(false, duplicateTap.enabled)
+        assertEquals(null, duplicateTap.label)
+
+        val retryable = installAction(downloading = false, failure = "Install STT model (failed: offline)")
+        assertEquals(true, retryable.enabled)
+        assertEquals("Install STT model (failed: offline)", retryable.label)
+
+        val idle = installAction(downloading = false, failure = null)
+        assertEquals(true, idle.enabled)
+        assertEquals(null, idle.label)
+    }
+
+    @Test
+    fun `model label keeps download progress even with an in-progress guard failure`() {
+        val progress = "Downloading Polish model… 42%"
+        val guardFailure = "pl model download already in progress"
+        assertEquals(
+            progress,
+            refreshedModelLabel(
+                downloading = true,
+                currentLabel = progress,
+                installed = false,
+                installedText = "Install STT model (installed)",
+                missingText = "Install STT model",
+                failure = installAction(downloading = true, failure = guardFailure).label,
+            ),
+        )
+        assertEquals(
+            "Install STT model (failed: offline)",
+            refreshedModelLabel(
+                downloading = false,
+                currentLabel = progress,
+                installed = false,
+                installedText = "Install STT model (installed)",
+                missingText = "Install STT model",
+                failure = installAction(downloading = false, failure = "Install STT model (failed: offline)").label,
+            ),
+        )
+    }
+
+    @Test
+    fun `language codes have readable display names and unknown codes pass through`() {
+        assertEquals("Polish", languageDisplayName("pl"))
+        assertEquals("English", languageDisplayName("en"))
+        assertEquals("de", languageDisplayName("de"))
+        assertEquals("", languageDisplayName(""))
+    }
+
+    @Test
     fun `resuming adopts an admin-changed endpoint but keeps an unsaved local edit`() {
         assertEquals(
             "http://10.0.0.9:8080",

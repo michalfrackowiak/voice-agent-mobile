@@ -42,6 +42,20 @@ internal fun refreshedModelLabel(
     else -> missingText
 }
 
+/** Decision for an Install button: a download in flight owns the action, and its progress label
+ * wins over a guard error raised by a duplicate tap. */
+internal data class InstallAction(val enabled: Boolean, val label: String?)
+
+internal fun installAction(downloading: Boolean, failure: String?): InstallAction =
+    InstallAction(enabled = !downloading, label = if (downloading) null else failure)
+
+/** Readable names for the supported language codes; unknown codes are shown verbatim. */
+internal fun languageDisplayName(code: String): String = when (code.lowercase()) {
+    "pl" -> "Polish"
+    "en" -> "English"
+    else -> code
+}
+
 /**
  * Value to show in a preference-backed text field after returning to the console. Adopt a value
  * written by another screen (e.g. admin) only when the field still holds what we last synced or

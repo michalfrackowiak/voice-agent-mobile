@@ -1,9 +1,19 @@
 package com.voiceagent.mobile
 
+import com.voiceagent.mobile.admin.biometricSwitchLabel
+import com.voiceagent.mobile.admin.biometricUnlockStatus
 import com.voiceagent.mobile.admin.clearedSecurityFields
+import com.voiceagent.mobile.admin.decreaseCapacityLabel
+import com.voiceagent.mobile.admin.effectiveBiometricEnabled
+import com.voiceagent.mobile.admin.increaseCapacityLabel
+import com.voiceagent.mobile.admin.languageOptionLabel
 import com.voiceagent.mobile.admin.markModelRemoved
 import com.voiceagent.mobile.admin.newRoomTypeAfterAttempt
+import com.voiceagent.mobile.admin.removeRoomTypeLabel
 import com.voiceagent.mobile.admin.restoreFieldsAfterAttempt
+import com.voiceagent.mobile.admin.sttOptionLabel
+import com.voiceagent.mobile.admin.ttsFallbackSwitchLabel
+import com.voiceagent.mobile.admin.ttsProviderLabel
 import com.voiceagent.mobile.admin.security.AdminGuard
 import com.voiceagent.mobile.admin.security.PinAttemptPolicy
 import com.voiceagent.mobile.admin.security.PinHasher
@@ -161,5 +171,42 @@ class AdminPanelTest {
         assertFalse(store.removeRoomType("suite"))
         assertTrue(store.callSessions().isEmpty())
         assertTrue(store.statusHistory().isEmpty())
+    }
+
+    @Test
+    fun `biometric unlock is effective only with sensor flag and pin`() {
+        assertTrue(effectiveBiometricEnabled(true, true, true))
+        assertFalse(effectiveBiometricEnabled(true, false, true))
+        assertFalse(effectiveBiometricEnabled(false, true, true))
+        assertFalse(effectiveBiometricEnabled(false, false, true))
+        assertFalse(effectiveBiometricEnabled(true, true, false))
+        assertFalse(effectiveBiometricEnabled(true, false, false))
+        assertFalse(effectiveBiometricEnabled(false, true, false))
+        assertFalse(effectiveBiometricEnabled(false, false, false))
+    }
+
+    @Test
+    fun `biometric status reports active unavailable or off`() {
+        assertEquals("Biometric unlock: active", biometricUnlockStatus(true, true, true))
+        assertEquals("Biometric unlock: unavailable", biometricUnlockStatus(false, true, true))
+        assertEquals("Biometric unlock: unavailable", biometricUnlockStatus(false, false, true))
+        assertEquals("Biometric unlock: off", biometricUnlockStatus(true, false, true))
+        assertEquals("Biometric unlock: off", biometricUnlockStatus(true, true, false))
+    }
+
+    @Test
+    fun `selection controls expose stable accessible names`() {
+        assertEquals("Select language: Polish", languageOptionLabel("Polish"))
+        assertEquals("Select STT engine: Vosk (offline)", sttOptionLabel("Vosk (offline)"))
+        assertEquals("Select TTS provider: sherpa", ttsProviderLabel("sherpa"))
+        assertEquals("Fall back to local recordings", ttsFallbackSwitchLabel())
+        assertEquals("Unlock with biometrics", biometricSwitchLabel())
+    }
+
+    @Test
+    fun `capacity buttons name the room type they change`() {
+        assertEquals("Decrease capacity for family", decreaseCapacityLabel("family"))
+        assertEquals("Increase capacity for family", increaseCapacityLabel("family"))
+        assertEquals("Remove room type family", removeRoomTypeLabel("family"))
     }
 }

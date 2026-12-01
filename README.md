@@ -83,6 +83,9 @@ release process.
 
 ## First-run setup
 
+For a step-by-step walkthrough of installation, calls, the admin panel and backups, see the
+[user guide](docs/user-guide.md).
+
 1. Install the debug APK and open the app. Grant the requested call, audio and notification
    permissions.
 2. Follow the setup screen to set the app as the default phone app and configure Wireless debugging
@@ -114,7 +117,7 @@ android/
     tts/           Recorded, Android, LAN, and fallback speech output
   app/src/test/     JVM unit tests
   app/schemas/      Room schema snapshots
-docs/               Persistence, admin panel, TTS, and hardening guides
+docs/               User guide, persistence, admin panel, TTS, release and hardening guides
 roadmap.md          Verified progress log for the port and hardening work
 ```
 
@@ -129,10 +132,13 @@ implementation details and device verification checklists.
 
 ## Verification status
 
-Automated JVM verification (lint, unit tests, debug build, release checks) passes. The following
-remain **manual, hardware-blocked** checklist items and are not claimed as verified here:
-real-device compatibility and two-way call audio, Vosk accuracy on live speech, low-memory behavior,
-process recovery on a real device, and audibility of manual tones. See
+Automated JVM verification (lint, unit tests, debug build, release checks) passes. Current baseline:
+`:app:lintDebug` 0 errors / 17 warnings / 1 hint, `:app:testDebugUnitTest` 399/399 across 35 suites
+(0 failures/errors/skips), `:app:assembleDebug` produces the debug APK. The following remain
+**manual, hardware-blocked** checklist items and are not claimed as verified here: real-device
+compatibility and two-way call audio, Vosk accuracy on live speech, low-memory behavior, process
+recovery on a real device, audibility of manual tones, and on-device light/night appearance (the
+test AVD's `system_server` crash-looped during visual checks). See
 [docs/production-hardening.md](docs/production-hardening.md) for the full checklists.
 
 All data stays on-device; no deployment, installation or publishing is performed by the build.

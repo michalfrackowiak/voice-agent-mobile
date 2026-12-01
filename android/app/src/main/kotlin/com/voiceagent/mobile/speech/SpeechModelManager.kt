@@ -29,6 +29,9 @@ object SpeechModelManager {
     fun isInstalled(context: Context, language: String): Boolean =
         status(context, language).installed
 
+    /** Process-wide download state, so a recreated screen cannot restart an in-flight download. */
+    fun isDownloading(language: String): Boolean = normalized(language) in downloadsInProgress
+
     /** Removes a downloaded model; the next call reports it as missing. */
     fun delete(context: Context, language: String) {
         runCatching { File(modelPath(context, language)).deleteRecursively() }

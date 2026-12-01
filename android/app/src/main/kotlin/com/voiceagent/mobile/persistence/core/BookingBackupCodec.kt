@@ -68,6 +68,20 @@ object BookingBackupCodec {
         require(bookingReferences.size == bookingReferences.toSet().size) {
             "duplicate booking reference in backup"
         }
+        val knownReferences = bookingReferences.toSet()
+        for (change in history) {
+            require(change.bookingReference in knownReferences) {
+                "history references unknown booking ${change.bookingReference}"
+            }
+            // A null fromStatus is the initial history row written when a booking is created;
+            // every later row must describe a transition the status machine permits.
+            val from = change.fromStatus
+            if (from != null) {
+                require(BookingStatusMachine.allowed(from, change.toStatus)) {
+                    "history transition not allowed: $from -> ${change.toStatus} for ${change.bookingReference}"
+                }
+            }
+        }
         val roomTypes = inventory.map { RoomInventoryAllocator.effectiveType(it.roomType) }
         require(roomTypes.size == roomTypes.toSet().size) {
             "duplicate inventory room type in backup"
@@ -156,6 +170,10 @@ object BookingBackupCodec {
             val plain = String(cipher.doFinal(unb64(lines[4])), StandardCharsets.UTF_8)
             require(headerOf(plain) == HEADER) { "decrypted content is not a VBACKUP1 snapshot" }
             decode(plain)
+        } catch (e: IllegalArgumentException) {
+            // Format/content validation (including history integrity) has a precise reason;
+            // only decryption/format failures should be reported as a passphrase problem.
+            throw e
         } catch (e: Exception) {
             throw IllegalArgumentException("invalid passphrase or corrupted secure backup", e)
         }

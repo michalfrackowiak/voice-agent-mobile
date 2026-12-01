@@ -16,15 +16,28 @@ data comes from the local Room database.
 | Dialogue | Set the retry limit (1-6) before human takeover. The running deterministic state machine is updated live without restarting the app or losing active calls. |
 | STT | Choose offline Vosk or disable recognition entirely. No cloud STT is offered. |
 | TTS | Select `recorded`, `android`, `lan`, `sherpa` or `silent`, toggle local fallback, configure the optional LAN URL and timeout. Changes rebuild the local router. |
-| Models | Install/delete the small Vosk PL/EN models. Downloads come from alphacephei.com and are stored app-private; no model is bundled. |
+| Models | Install/delete the small Vosk PL/EN models. Downloads come from alphacephei.com and are stored app-private; no model is bundled. Install is disabled while a model is downloading, so a second tap cannot overwrite the first download's progress. |
 | Diagnostics | View live STT/TTS/persistence status, a rolling local event log, and clear that log. |
-| Security | Set/remove a 4-8 digit PIN and optionally allow strong biometric unlock. |
+| Security | Set/remove a 4-8 digit PIN and optionally allow strong biometric unlock. A status line reports whether unlock is `active`, `off` or `unavailable`. |
+
+Language and status text use readable names (`Polish`, `English`) rather than raw `pl`/`en` codes.
+Form drafts and selections survive rotation; the admin PIN, unlock state, backup/restore text and
+passphrases deliberately do not, so no secret or pasted guest data is written to saved state.
+
+Controls expose accessible names for screen readers: the language, STT and TTS radios, the fallback
+and biometric switches, and the capacity `-`/`+`/`Remove` buttons (each naming its room type).
+
+The admin screen uses Material 3 light or dark colours according to the system night mode. There is
+no in-app theme toggle; the XML setup screens follow the same system setting through `values-night`.
 
 ## PIN and biometrics
 
 The PIN is a local convenience gate, not a high-security vault. Only a salted SHA-256 digest is
 stored in `SharedPreferences`; the plain PIN is never kept. If biometrics are enabled and a strong
 sensor is available, the unlock screen offers `BiometricPrompt`; otherwise staff use the PIN.
+Biometric unlock is only effective when all three hold: a strong sensor exists, the stored flag is on,
+and a PIN is configured. The Security switch and status line show that effective state; saving does
+not silently clear the stored flag.
 
 ## Files and exports
 
