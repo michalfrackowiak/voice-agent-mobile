@@ -158,6 +158,7 @@ implementation details and device verification checklists.
 | [TTS recordings](docs/tts-recordings.md) | Prompt recording locations, formats, and naming. |
 | [Release](docs/release.md) | Local signing, release build, APK/AAB verification. |
 | [Production hardening](docs/production-hardening.md) | Manual device/network/memory checklists and known hardware-blocked items. |
+| [Manual validation checklist](docs/manual-validation-checklist.md) | Consolidated device/distribution checklist with evidence fields. |
 | [Roadmap](roadmap.md) | Verified progress log, red-first hardening evidence, and remaining validation. |
 
 ## Verification status
