@@ -1,4 +1,9 @@
-# voice-agent-mobile
+# Voice Agent Mobile
+
+![Platform](https://img.shields.io/badge/platform-Android%2011%2B-green)
+![Language](https://img.shields.io/badge/language-Kotlin%202.0.21-blue)
+![Status](https://img.shields.io/badge/status-prototype%20%2F%20hardening-orange)
+![Tests](https://img.shields.io/badge/unit%20tests-408%20passing-success)
 
 An **offline-first Android hotel voice agent**. Incoming calls are answered on-device: speech is
 recognized locally, a deterministic (no-LLM) dialogue in Polish or English collects booking details,
@@ -6,9 +11,32 @@ the caller gives explicit verbal confirmation, and the booking is stored locally
 Android application with a local staff dashboard — not a hosted service — with no required backend,
 cloud LLM, cloud STT, or external service.
 
-> Status: prototype / hardening build (`0.1.0`, version code 1). The debug APK is unsigned and no
-> release artifact has been published. Several checks still require real hardware — see
+> **Status: prototype / hardening build (`0.1.0`, version code 1).** The release variant is unsigned
+> and no release artifact has been published. Several checks still require real hardware — see
 > [Verification status](#verification-status).
+
+---
+
+## Table of contents
+
+- [What it does](#what-it-does)
+- [How it works](#how-it-works)
+- [Screenshots](#screenshots)
+- [Technology stack](#technology-stack)
+- [Requirements](#requirements)
+- [Build and test](#build-and-test)
+- [Release signing](#release-signing)
+- [First-run setup](#first-run-setup)
+- [User guide](#user-guide)
+- [Project structure](#project-structure)
+- [Permissions](#permissions)
+- [Data and network](#data-and-network)
+- [Documentation](#documentation)
+- [Verification status](#verification-status)
+- [Known limitations](#known-limitations)
+- [License](#license)
+
+---
 
 ## What it does
 
@@ -53,10 +81,48 @@ flowchart LR
 > The diagram shows the on-device flow. Only model download and optional LAN TTS use the network;
 > call audio, transcripts, bookings, and backups stay local.
 
+## Screenshots
+
+Captured from a live emulator session (Android 15, Pixel 6 AVD) during interactive testing — see the
+[user guide](docs/user-guide.md#screenshots) for the full annotated walkthrough.
+
+| Setup console (default dialer not yet granted) | Admin panel — dashboard |
+| :---: | :---: |
+| ![Setup console](docs/screenshots/setup-console.png) | ![Admin dashboard](docs/screenshots/admin-dashboard.png) |
+
+## Technology stack
+
+Single Gradle module (`:app`). Versions as declared in the Gradle build files.
+
+| Layer | Technology | Version |
+| --- | --- | --- |
+| Language | Kotlin (JVM target 17) | 2.0.21 |
+| Build | Gradle (wrapper) | 8.13 |
+| Build | Android Gradle Plugin | 8.13.2 |
+| Build | KSP (Kotlin Symbol Processing) | 2.0.21-1.0.28 |
+| UI | Jetpack Compose (BOM 2024.10.00) — Material 3, foundation, ui, tooling preview | BOM-managed |
+| UI | androidx.activity-compose / activity-ktx | 1.9.3 |
+| UI | androidx.core-ktx | 1.13.1 |
+| UI | androidx.lifecycle (runtime-compose, viewmodel-compose) | 2.8.5 |
+| UI | androidx.biometric | 1.1.0 |
+| UI | androidx.fragment-ktx | 1.8.5 |
+| Persistence | Room (runtime + KSP compiler, schema exported) | 2.6.1 |
+| Speech | Vosk offline STT (`com.alphacephei:vosk-android`) | 0.3.75 |
+| Telephony shell | libadb-android (`com.github.MuntashirAkon`, JitPack) | 3.1.1 |
+| Crypto/TLS | Conscrypt Android | 2.5.3 |
+| Crypto/TLS | BouncyCastle `bcpkix-jdk15to18` | 1.81 |
+| Platform | hiddenapibypass (`org.lsposed.hiddenapibypass`) | 6.1 |
+| TTS | Platform Android TTS, recorded WAV prompts, LAN HTTP endpoint, Sherpa/Piper seam | — |
+| Testing | JUnit 4 / org.json (JVM unit tests) | 4.13.2 / 20231013 |
+
+Toolchain targets: compileSdk **36.1** (Android 16 minor release), build-tools **36.1.0**,
+minSdk **30** (Android 11), targetSdk **35**.
+
 ## Requirements
 
-- JDK 21 for the Gradle JVM (Kotlin/Java bytecode target is 17); Gradle 8.13 via the included
-  wrapper, Android Gradle Plugin 8.13.2, Kotlin 2.0.21, KSP `2.0.21-1.0.28`.
+- JDK 21 as the Gradle JVM. The build does not enforce a JDK version through toolchains (Kotlin/Java
+  bytecode target is 17); JDK 21 was used for the verification in this README. Gradle 8.13 via the
+  included wrapper, Android Gradle Plugin 8.13.2, Kotlin 2.0.21, KSP `2.0.21-1.0.28`.
 - Android Studio with SDK platform `android-36.1` (release 36, minor API level 1) and build-tools
   `36.1.0`. A machine-local `android/local.properties` points at the SDK and is not committed.
 - Android 11 (API 30) or newer for installation; minSdk 30, targetSdk 35. Telephony hardware is
@@ -70,7 +136,7 @@ flowchart LR
 Open the `android` directory in Android Studio, or run the Gradle wrapper from that directory:
 
 ```powershell
-.\gradlew.bat :app:assembleDebug                                   # build the debug APK
+.\gradlew.bat :app:assembleDebug                                    # build the debug APK
 .\gradlew.bat :app:lintDebug                                        # static analysis
 .\gradlew.bat :app:testDebugUnitTest                                # JVM unit tests
 .\gradlew.bat :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
@@ -81,10 +147,7 @@ On macOS/Linux use `./gradlew` with the same arguments. The debug APK is written
 `android/app/build/outputs/apk/debug/app-debug.apk`. Build outputs and `local.properties` are
 gitignored. The unit tests are plain JVM tests; device-dependent behavior — default-phone-app
 selection, wireless debugging, call-audio routing and installed speech/TTS voices — must be verified
-on a supported Android phone.
-
-Current verification baseline: `:app:lintDebug` reports 0 errors, `:app:testDebugUnitTest` passes
-408/408 tests across 35 suites, and `:app:assembleDebug` succeeds.
+on a supported Android phone or an emulator (see [User guide](docs/user-guide.md#emulator-testing)).
 
 ### Release signing
 
@@ -101,8 +164,8 @@ release process.
 
 ## First-run setup
 
-For a step-by-step walkthrough of installation, calls, the admin panel and backups, see the
-[user guide](docs/user-guide.md).
+For a step-by-step walkthrough of installation, calls, the admin panel and backups — with
+screenshots from a live emulator session — see the [user guide](docs/user-guide.md).
 
 1. Install the debug APK and open the app. Grant the requested call, audio and notification
    permissions.
@@ -116,28 +179,63 @@ For a step-by-step walkthrough of installation, calls, the admin panel and backu
 
 The setup screen also includes a test call, test tone, TTS check and booking exports.
 
+## User guide
+
+The complete staff walkthrough lives in [docs/user-guide.md](docs/user-guide.md). It covers:
+
+| Section | Contents |
+| --- | --- |
+| [Install and first run](docs/user-guide.md#1-install-and-first-run) | APK install, permissions, default dialer, wireless debugging, speech models |
+| [Speaking to the agent](docs/user-guide.md#2-speaking-to-the-agent) | The booking dialogue, barge-in, confirmation, booking references |
+| [Languages and speech models](docs/user-guide.md#3-languages-and-speech-models) | PL/EN selection, model install/delete |
+| [Admin panel](docs/user-guide.md#4-admin-panel) | Dashboard, hotel profile, rooms, bookings, dialogue, STT/TTS, models, diagnostics, security |
+| [Exports, backups and restore](docs/user-guide.md#5-exports-backups-and-restore) | CSV, VBACKUP1/2 formats, passphrase rules, restore validation |
+| [Privacy and data](docs/user-guide.md#6-privacy-and-data) | What stays on the device, what uses the network |
+| [Troubleshooting](docs/user-guide.md#7-troubleshooting) | Symptom → check table |
+| [Emulator testing](docs/user-guide.md#8-emulator-testing) | Reproducing the verification session on an Android emulator |
+| [Building and verifying](docs/user-guide.md#9-building-and-verifying) | Gradle commands and the verification baseline |
+
 ## Project structure
+
+Single Gradle module (`:app`); the repository root holds the Android project and documentation.
 
 ```text
 android/
   app/src/main/kotlin/com/voiceagent/mobile/
-    admin/         Local staff dashboard and PIN gate
-    audio/         Call-audio bridge, PCM channel, and recovery
-    config/        On-device preferences and validation
-    conversation/  Booking dialogue and deterministic state machine
-    diagnostics/   Local failure policies and logs
-    parser/        Language, intent, date, number, and booking-slot parsing
-    persistence/   Room database, repositories, exports, and backups
-    recovery/      Active-call recovery
-    shell/         Wireless-ADB pairing and local helper lifecycle
-    speech/        Recognition pipeline and Vosk model management
-    telecom/       Android call service and call lifecycle
-    tts/           Recorded, Android, LAN, and fallback speech output
-  app/src/test/     JVM unit tests
-  app/schemas/      Room schema snapshots
-docs/               User guide, persistence, admin panel, TTS, release and hardening guides
-roadmap.md          Verified progress log for the port and hardening work
+    admin/ Local staff dashboard, PIN gate and admin security (admin/security)
+    audio/ Call-audio bridge, PCM channel, and recovery
+    config/ On-device preferences and validation
+    conversation/ Booking dialogue and deterministic state machine
+    diagnostics/ Local failure policies and logs
+    parser/ Language, intent, date, number, and booking-slot parsing
+    persistence/ Room database, repositories, exports, and backups
+      persistence/core/ Backup codec, CSV export, status machine, inventory allocator
+    recovery/ Active-call recovery
+    shell/ Wireless-ADB pairing and local helper lifecycle
+    speech/ Recognition pipeline and Vosk model management
+    telecom/ Android call service and call lifecycle
+    tts/ Recorded, Android, LAN, and fallback speech output
+  app/src/test/ JVM unit tests (35 suites)
+  app/schemas/ Room schema snapshots
+docs/ User guide, persistence, admin panel, TTS, release and hardening guides
+docs/screenshots/ Emulator session screenshots referenced by the user guide
+roadmap.md Verified progress log for the port and hardening work
 ```
+
+## Permissions
+
+Declared in [`AndroidManifest.xml`](android/app/src/main/AndroidManifest.xml) and why they are
+needed:
+
+| Permission | Purpose |
+| --- | --- |
+| `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE` | One-time Vosk model download; wireless-debugging discovery; optional LAN TTS endpoint |
+| `CALL_PHONE`, telephony feature (not required) | Test calls and call handling when telephony is present |
+| `POST_NOTIFICATIONS` | Call/agent status notifications |
+| `USE_BIOMETRIC` | Optional biometric unlock for the admin panel |
+| `FOREGROUND_SERVICE` | Pairing foreground service during wireless-debugging setup |
+| `RECEIVE_BOOT_COMPLETED` | Restart the local helper after boot or app update |
+| `WRITE_SECURE_SETTINGS` (protected) | Self-granted during the wireless-debugging shell flow so the helper can read/adjust secure settings; no other component grants it |
 
 ## Data and network
 
@@ -148,11 +246,16 @@ unless a user exports or copies them elsewhere. See [booking persistence](docs/p
 [admin panel](docs/admin-panel.md) and [production hardening](docs/production-hardening.md) for
 implementation details and device verification checklists.
 
+**Network transparency:** the manifest enables app-wide cleartext HTTP (`usesCleartextTraffic`) so
+the optional, administrator-configured LAN TTS endpoint can be reached over plain HTTP on a local
+network. The only hard-coded HTTPS host is alphacephei.com (model downloads). Everything else —
+call audio, transcripts, bookings, settings, backups — stays on the device.
+
 ## Documentation
 
 | Document | Purpose |
 | --- | --- |
-| [User guide](docs/user-guide.md) | Staff walkthrough: install, first run, calls, admin, backups, troubleshooting. |
+| [User guide](docs/user-guide.md) | Staff walkthrough: install, first run, calls, admin, backups, troubleshooting, emulator testing. |
 | [Admin panel](docs/admin-panel.md) | Admin tabs, security/PIN/biometric behavior, rotation and accessibility notes. |
 | [Booking persistence](docs/persistence.md) | Room schema, booking flow, backup formats, restore validation, corrupt-DB recovery. |
 | [TTS recordings](docs/tts-recordings.md) | Prompt recording locations, formats, and naming. |
@@ -163,13 +266,40 @@ implementation details and device verification checklists.
 
 ## Verification status
 
-Automated JVM verification (lint, unit tests, debug build, release checks) passes. Current baseline:
-`:app:lintDebug` 0 errors / 17 warnings / 1 hint, `:app:testDebugUnitTest` 408/408 across 35 suites
-(0 failures/errors/skips), `:app:assembleDebug` produces the debug APK. The following remain
-**manual, hardware-blocked** checklist items and are not claimed as verified here: real-device
+Automated JVM verification (lint, unit tests, debug build) passes. Current baseline (re-verified on
+this machine): `:app:lintDebug` 0 errors / 17 warnings / 1 hint, `:app:testDebugUnitTest` 408/408 passing across
+35 suites (0 failures/errors/skips), and `:app:assembleDebug` produces the debug APK. The following
+remain **manual, hardware-blocked** checklist items and are not claimed as verified here: real-device
 compatibility and two-way call audio, Vosk accuracy on live speech, low-memory behavior, process
-recovery on a real device, audibility of manual tones, and on-device light/night appearance (the
-test AVD's `system_server` crash-looped during visual checks). See
-[docs/production-hardening.md](docs/production-hardening.md) for the full checklists.
+recovery on a real device, audibility of manual tones, and full light/night visual polish on a real
+panel. See [docs/production-hardening.md](docs/production-hardening.md) for the full checklists.
+
+**Emulator session evidence:** a live Android 15 (Pixel 6 AVD) session installed and launched the
+app, granted permissions, exercised the setup console and the full admin panel, and captured the
+screenshots in [docs/screenshots](docs/screenshots/) and the
+[user guide](docs/user-guide.md#screenshots). No call-audio round trip or speech-model recognition
+was exercised on the emulator; those remain hardware-device checks.
+
+## Known limitations
+
+- **Prototype status.** No release artifact is published and the release variant is unsigned until a
+  keystore is configured locally.
+- **Hardware-blocked checks** listed under [Verification status](#verification-status) need a real
+  phone: default-dialer call routing, two-way call audio, live-speech recognition accuracy, process
+  recovery and low-memory behavior.
+- **PIN strength.** The admin PIN is a local convenience gate (see
+  [docs/admin-panel.md](docs/admin-panel.md)); treat the device's own lock screen as the primary
+  protection.
+- **Cleartext HTTP** is enabled app-wide for the optional LAN TTS endpoint (see
+  [Data and network](#data-and-network)).
+- **No CI pipeline yet** — verification is run locally with the commands above; see
+  [roadmap.md](roadmap.md) for the hardening history.
+
+## License
+
+No license has been attached yet. All rights are reserved by the repository owner until one is
+chosen (e.g. MIT or Apache-2.0 for an open-source release).
+
+---
 
 All data stays on-device; no deployment, installation or publishing is performed by the build.
