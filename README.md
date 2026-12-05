@@ -29,6 +29,7 @@ cloud LLM, cloud STT, or external service.
 - [First-run setup](#first-run-setup)
 - [User guide](#user-guide)
 - [Project structure](#project-structure)
+- [Project map](#project-map)
 - [Permissions](#permissions)
 - [Data and network](#data-and-network)
 - [Documentation](#documentation)
@@ -220,6 +221,52 @@ android/
 docs/ User guide, persistence, admin panel, TTS, release and hardening guides
 docs/screenshots/ Emulator session screenshots referenced by the user guide
 roadmap.md Verified progress log for the port and hardening work
+```
+
+## Project map
+
+The repository ships a generated **knowledge-graph map of the code**, produced with
+[Graphify](https://pypi.org/project/graphifyy/) (`pip install graphifyy`). The code pass is fully
+local and deterministic — tree-sitter parses every Kotlin/Java/XML source into a graph of files,
+functions, classes, call and import edges; no model is involved and nothing leaves the machine.
+
+| Artifact | What it is |
+| --- | --- |
+| [`graphify-out/graph.html`](graphify-out/graph.html) | Interactive visual map — open in a browser, search and traverse nodes and edges. |
+| [`graphify-out/GRAPH_REPORT.md`](graphify-out/GRAPH_REPORT.md) | Generated highlights: core abstractions, cross-module connections, import-cycle check. |
+| [`graphify-out/graph.json`](graphify-out/graph.json) | The full graph (2,229 nodes, 6,168 edges, 118 communities) for offline querying. |
+
+Highlights from the latest run (built from commit `94da0f38`, 96% of edges `EXTRACTED` directly
+from source, no import cycles detected):
+
+| Core abstraction (god node) | Edges |
+| --- | --- |
+| `PersistenceTest` | 93 |
+| `BookingSession` | 70 |
+| `PersistenceSnapshot` | 65 |
+| `TtsOutputRouter` | 59 |
+| `BookingTextParserTest` | 56 |
+| `BookingEntity` | 46 |
+| `TtsPipelineTest` | 45 |
+| `BookingRepository` | 43 |
+| `VoiceAgentApplication` | 41 |
+| `AdminViewModel` | 38 |
+
+With the tool installed (`pip install graphifyy`), the graph is queryable from the repo root:
+
+```bash
+graphify query "how does a confirmed booking reach the database"   # path-style answers
+graphify callers commitBooking                                     # every call site into a function
+graphify explain TtsOutputRouter                                   # node + neighbors
+graphify cycles                                                    # circular imports (none)
+graphify tree                                                      # collapsible D3 tree HTML
+```
+
+Regenerate after code changes (no API cost, deterministic):
+
+```bash
+graphify extract . --code-only      # rebuild the graph from source
+graphify cluster-only . --no-label  # re-cluster and refresh graph.html + GRAPH_REPORT.md
 ```
 
 ## Permissions
